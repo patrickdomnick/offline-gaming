@@ -289,8 +289,8 @@ pub fn bot_decide(state: &mut CaboState, bot_id: &PlayerId, rng_seed: u64) -> Op
             let peeked = &state.initial_peeked_slots[bot_idx];
             let required = state.hands[bot_idx].len().min(2);
             if peeked.len() < required {
-                let next_slot = (0..state.hands[bot_idx].len())
-                    .find(|slot| !peeked.contains(slot))?;
+                let next_slot =
+                    (0..state.hands[bot_idx].len()).find(|slot| !peeked.contains(slot))?;
                 return Some(CaboAction::InitialPeek {
                     slot_index: next_slot,
                 });
@@ -320,7 +320,9 @@ fn decide_playing(obs: &BotObservation, rng: &mut ChaCha8Rng) -> CaboAction {
             }
 
             if let Some(top) = obs.discard_top {
-                let has_high_known = obs.highest_known_own().is_some_and(|(_, v)| v >= 6 && v > top);
+                let has_high_known = obs
+                    .highest_known_own()
+                    .is_some_and(|(_, v)| v >= 6 && v > top);
                 let has_unknown = !obs.unknown_own_slots().is_empty();
                 let has_high_pair = obs
                     .best_known_matching_group()

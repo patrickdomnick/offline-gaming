@@ -37,18 +37,21 @@ jobs:
             archive: tar.gz
             wbg_target: x86_64-unknown-linux-musl
             exe_ext: ""
+            tv_features: "wayland,desktop-audio,gamepad,solari"
           - os: macos-latest
             target: aarch64-apple-darwin
             platform: macos-arm64
             archive: tar.gz
             wbg_target: aarch64-apple-darwin
             exe_ext: ""
+            tv_features: "desktop-audio,gamepad,solari"
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             platform: windows-x86_64
             archive: zip
             wbg_target: x86_64-pc-windows-msvc
             exe_ext: ".exe"
+            tv_features: "desktop-audio,gamepad,solari"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -101,10 +104,11 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          TV_FEATURES: ${{ matrix.tv_features }}
         run: |
           set -euo pipefail
           cargo build --release -p host-headless --target "$TARGET"
-          cargo build --release -p host-tv --features "desktop-audio,gamepad,solari" --target "$TARGET"
+          cargo build --release -p host-tv --features "$TV_FEATURES" --target "$TARGET"
 
       - name: Package release archives
         shell: bash

@@ -37,15 +37,9 @@ impl RuleValue {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RuleFieldKind {
-    Int {
-        min: i64,
-        max: i64,
-        step: i64,
-    },
+    Int { min: i64, max: i64, step: i64 },
     Bool,
-    Enum {
-        options: Vec<RuleEnumOption>,
-    },
+    Enum { options: Vec<RuleEnumOption> },
 }
 
 /// Display option for an enum rule field.

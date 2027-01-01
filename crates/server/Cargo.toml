@@ -8,3 +8,23 @@ repository.workspace = true
 [dependencies]
 platform-core.workspace = true
 game-cabo.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+axum.workspace = true
+tower-http.workspace = true
+futures-util.workspace = true
+mdns-sd.workspace = true
+local-ip-address.workspace = true
+qrcode.workspace = true
+rust-embed.workspace = true
+mime_guess.workspace = true
+directories.workspace = true
+
+[dev-dependencies]
+tokio-tungstenite.workspace = true

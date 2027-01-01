@@ -100,8 +100,14 @@ impl CaboRules {
             "end_mode".into(),
             RuleValue::Enum(self.end_mode.as_str().into()),
         );
-        map.insert("target_score".into(), RuleValue::Int(self.target_score.into()));
-        map.insert("fixed_rounds".into(), RuleValue::Int(self.fixed_rounds.into()));
+        map.insert(
+            "target_score".into(),
+            RuleValue::Int(self.target_score.into()),
+        );
+        map.insert(
+            "fixed_rounds".into(),
+            RuleValue::Int(self.fixed_rounds.into()),
+        );
         map.insert(
             "cabo_fail_penalty".into(),
             RuleValue::Int(self.cabo_fail_penalty.into()),
@@ -287,7 +293,9 @@ pub fn built_in_presets() -> Vec<RulePreset> {
             id: "official-2nd-ed".into(),
             game_id: GAME_ID.into(),
             name: "Official CABO 2nd Edition".into(),
-            description: "Standard 100-point limit, +10 failed CABO penalty, one 100→50 reset, and Kamikaze.".into(),
+            description:
+                "Standard 100-point limit, +10 failed CABO penalty, one 100→50 reset, and Kamikaze."
+                    .into(),
             built_in: true,
             values: official.to_map(),
         },
@@ -311,7 +319,9 @@ pub fn built_in_presets() -> Vec<RulePreset> {
             id: "high-stakes".into(),
             game_id: GAME_ID.into(),
             name: "High Stakes".into(),
-            description: "150-point marathon with +20 failed CABO penalty and up to two 150→75 resets.".into(),
+            description:
+                "150-point marathon with +20 failed CABO penalty and up to two 150→75 resets."
+                    .into(),
             built_in: true,
             values: high_stakes.to_map(),
         },

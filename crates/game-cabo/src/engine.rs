@@ -151,7 +151,9 @@ impl GameModule for CaboGame {
             CaboPhase::RoundEnd => Err(GameActionError::InvalidPhase(
                 "round has ended; start the next round".into(),
             )),
-            CaboPhase::GameOver => Err(GameActionError::InvalidPhase("match is already over".into())),
+            CaboPhase::GameOver => Err(GameActionError::InvalidPhase(
+                "match is already over".into(),
+            )),
         }
     }
 
@@ -511,9 +513,10 @@ fn apply_playing_action(
             Ok(events)
         }
         (TurnStage::DecideDrawnCard, CaboAction::DiscardDrawn) => {
-            let card = state.drawn_card.take().ok_or_else(|| {
-                GameActionError::InvalidPhase("no drawn card to discard".into())
-            })?;
+            let card = state
+                .drawn_card
+                .take()
+                .ok_or_else(|| GameActionError::InvalidPhase("no drawn card to discard".into()))?;
             state.drawn_from_discard = false;
             state.discard.push(card);
             let name = state.players[active_idx].name.clone();

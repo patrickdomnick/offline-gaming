@@ -97,8 +97,11 @@ pub trait GameModule: Send + Sync + 'static {
 
     /// Projects state for a specific player (or `None` for spectator).
     /// Implementations MUST strip all hidden information not allowed for `viewer`.
-    fn project_for_player(&self, state: &Self::State, viewer: Option<&PlayerId>)
-    -> Self::PlayerView;
+    fn project_for_player(
+        &self,
+        state: &Self::State,
+        viewer: Option<&PlayerId>,
+    ) -> Self::PlayerView;
 
     /// Projects public state for the TV display.
     fn project_for_tv(&self, state: &Self::State) -> Self::TvView;

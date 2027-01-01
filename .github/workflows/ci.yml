@@ -169,5 +169,5 @@ jobs:
       - name: Run headless Bevy ECS tests for host-tv
         run: cargo test -p host-tv
 
-      - name: Check host-tv desktop-audio, gamepad, and solari features
-        run: cargo check -p host-tv --features "desktop-audio,gamepad,solari"
+      - name: Check host-tv wayland, desktop-audio, gamepad, and solari features
+        run: cargo check -p host-tv --features "wayland,desktop-audio,gamepad,solari"

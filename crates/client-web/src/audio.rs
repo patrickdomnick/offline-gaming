@@ -1,0 +1,226 @@
+//! Zero-asset Web Audio API synthesizer for all platform `SfxCue` sounds.
+//!
+//! Fails silently if audio is muted or blocked by browser autoplay rules.
+
+use platform_core::SfxCue;
+use std::cell::RefCell;
+use web_sys::{AudioContext, OscillatorType};
+
+thread_local! {
+    static AUDIO_CTX: RefCell<Option<AudioContext>> = const { RefCell::new(None) };
+}
+
+fn with_ctx<F: FnOnce(&AudioContext)>(f: F) {
+    AUDIO_CTX.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        if borrow.is_none() {
+            *borrow = AudioContext::new().ok();
+        }
+        if let Some(ctx) = borrow.as_ref() {
+            let _ = ctx.resume();
+            f(ctx);
+        }
+    });
+}
+
+fn play_tone(
+    ctx: &AudioContext,
+    freq_start: f32,
+    freq_end: f32,
+    delay_s: f64,
+    duration_s: f64,
+    volume: f32,
+    wave: OscillatorType,
+) {
+    let Ok(osc) = ctx.create_oscillator() else {
+        return;
+    };
+    let Ok(gain) = ctx.create_gain() else {
+        return;
+    };
+    osc.set_type(wave);
+
+    let now = ctx.current_time() + delay_s;
+    let freq_param = osc.frequency();
+    let _ = freq_param.set_value_at_time(freq_start, now);
+    if (freq_end - freq_start).abs() > f32::EPSILON {
+        let _ = freq_param.exponential_ramp_to_value_at_time(freq_end.max(20.0), now + duration_s);
+    }
+
+    let gain_param = gain.gain();
+    let _ = gain_param.set_value_at_time(0.0001, now);
+    let _ = gain_param.exponential_ramp_to_value_at_time(volume.max(0.0002), now + 0.015);
+    let _ = gain_param.exponential_ramp_to_value_at_time(0.0001, now + duration_s);
+
+    if osc.connect_with_audio_node(&gain).is_err() {
+        return;
+    }
+    if gain.connect_with_audio_node(&ctx.destination()).is_err() {
+        return;
+    }
+    let _ = osc.start_with_when(now);
+    let _ = osc.stop_with_when(now + duration_s + 0.02);
+}
+
+/// Plays a synthesized studio cue if `muted` is false.
+pub fn play_sfx(cue: SfxCue, muted: bool) {
+    if muted {
+        return;
+    }
+    with_ctx(|ctx| match cue {
+        SfxCue::Join => {
+            play_tone(ctx, 440.0, 440.0, 0.0, 0.11, 0.08, OscillatorType::Triangle);
+            play_tone(
+                ctx,
+                554.37,
+                554.37,
+                0.08,
+                0.11,
+                0.08,
+                OscillatorType::Triangle,
+            );
+            play_tone(
+                ctx,
+                659.25,
+                659.25,
+                0.16,
+                0.18,
+                0.09,
+                OscillatorType::Triangle,
+            );
+        }
+        SfxCue::ButtonTap => {
+            play_tone(ctx, 620.0, 380.0, 0.0, 0.055, 0.05, OscillatorType::Sine);
+        }
+        SfxCue::CardDeal => {
+            play_tone(ctx, 320.0, 170.0, 0.0, 0.08, 0.06, OscillatorType::Triangle);
+            play_tone(
+                ctx,
+                360.0,
+                190.0,
+                0.09,
+                0.08,
+                0.06,
+                OscillatorType::Triangle,
+            );
+        }
+        SfxCue::CardFlip => {
+            play_tone(ctx, 420.0, 840.0, 0.0, 0.075, 0.055, OscillatorType::Sine);
+        }
+        SfxCue::CardSwap => {
+            play_tone(ctx, 330.0, 520.0, 0.0, 0.10, 0.07, OscillatorType::Triangle);
+            play_tone(
+                ctx,
+                520.0,
+                300.0,
+                0.09,
+                0.12,
+                0.07,
+                OscillatorType::Triangle,
+            );
+        }
+        SfxCue::AbilityTrigger => {
+            play_tone(ctx, 523.25, 783.99, 0.0, 0.16, 0.08, OscillatorType::Sine);
+            play_tone(
+                ctx,
+                659.25,
+                1046.5,
+                0.08,
+                0.22,
+                0.07,
+                OscillatorType::Triangle,
+            );
+        }
+        SfxCue::CaboCalled => {
+            play_tone(
+                ctx,
+                293.66,
+                293.66,
+                0.0,
+                0.16,
+                0.11,
+                OscillatorType::Sawtooth,
+            );
+            play_tone(
+                ctx,
+                440.0,
+                440.0,
+                0.12,
+                0.18,
+                0.10,
+                OscillatorType::Triangle,
+            );
+            play_tone(
+                ctx,
+                587.33,
+                587.33,
+                0.26,
+                0.36,
+                0.11,
+                OscillatorType::Triangle,
+            );
+        }
+        SfxCue::Penalty => {
+            play_tone(ctx, 260.0, 140.0, 0.0, 0.22, 0.09, OscillatorType::Sawtooth);
+            play_tone(ctx, 195.0, 110.0, 0.12, 0.26, 0.09, OscillatorType::Square);
+        }
+        SfxCue::RoundEnd => {
+            play_tone(ctx, 392.0, 392.0, 0.0, 0.14, 0.08, OscillatorType::Triangle);
+            play_tone(
+                ctx,
+                493.88,
+                493.88,
+                0.11,
+                0.14,
+                0.08,
+                OscillatorType::Triangle,
+            );
+            play_tone(
+                ctx,
+                587.33,
+                587.33,
+                0.22,
+                0.28,
+                0.09,
+                OscillatorType::Triangle,
+            );
+        }
+        SfxCue::Victory => {
+            let notes = [523.25, 659.25, 783.99, 1046.5];
+            for (idx, freq) in notes.iter().enumerate() {
+                let delay = (idx as f64) * 0.11;
+                let dur = if idx == notes.len() - 1 { 0.45 } else { 0.15 };
+                play_tone(
+                    ctx,
+                    *freq,
+                    *freq,
+                    delay,
+                    dur,
+                    0.095,
+                    OscillatorType::Triangle,
+                );
+            }
+        }
+        SfxCue::Kamikaze => {
+            play_tone(ctx, 140.0, 520.0, 0.0, 0.22, 0.12, OscillatorType::Sawtooth);
+            play_tone(
+                ctx,
+                880.0,
+                220.0,
+                0.18,
+                0.38,
+                0.11,
+                OscillatorType::Sawtooth,
+            );
+            play_tone(
+                ctx,
+                1174.66,
+                1174.66,
+                0.24,
+                0.26,
+                0.08,
+                OscillatorType::Triangle,
+            );
+        }
+    });
+}

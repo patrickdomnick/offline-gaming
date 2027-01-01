@@ -35,7 +35,10 @@ fn complete_initial_peeks(game: &CaboGame, state: &mut CaboState) {
             .apply_action(state, &p, CaboAction::InitialPeek { slot_index: 0 })
             .expect("peek 0");
         assert_eq!(
-            ev0[0].private_reveal.as_ref().map(|r| (&r.recipient, r.reason)),
+            ev0[0]
+                .private_reveal
+                .as_ref()
+                .map(|r| (&r.recipient, r.reason)),
             Some((&p, RevealReason::InitialPeek))
         );
         game.apply_action(state, &p, CaboAction::InitialPeek { slot_index: 1 })
@@ -51,7 +54,8 @@ fn assert_card_conservation(state: &CaboState) {
     let drawn = usize::from(state.drawn_card.is_some());
     let total = state.deck.len() + state.discard.len() + drawn + in_hands;
     assert_eq!(
-        total, 52,
+        total,
+        52,
         "card conservation violated: deck={}, discard={}, drawn={drawn}, hands={in_hands}",
         state.deck.len(),
         state.discard.len()
@@ -234,7 +238,11 @@ fn initial_peek_validation_and_anti_cheat_projection() {
     ));
     // First peek succeeds and emits one-shot private reveal.
     let ev = game
-        .apply_action(&mut state, &pid(0), CaboAction::InitialPeek { slot_index: 0 })
+        .apply_action(
+            &mut state,
+            &pid(0),
+            CaboAction::InitialPeek { slot_index: 0 },
+        )
         .unwrap();
     let reveal = ev[0].private_reveal.as_ref().unwrap();
     assert_eq!(reveal.recipient, pid(0));
@@ -251,14 +259,26 @@ fn initial_peek_validation_and_anti_cheat_projection() {
 
     // Duplicate peek rejected.
     assert!(matches!(
-        game.apply_action(&mut state, &pid(0), CaboAction::InitialPeek { slot_index: 0 }),
+        game.apply_action(
+            &mut state,
+            &pid(0),
+            CaboAction::InitialPeek { slot_index: 0 }
+        ),
         Err(GameActionError::InvalidTarget(_))
     ));
     // Second peek succeeds; 3rd rejected.
-    game.apply_action(&mut state, &pid(0), CaboAction::InitialPeek { slot_index: 2 })
-        .unwrap();
+    game.apply_action(
+        &mut state,
+        &pid(0),
+        CaboAction::InitialPeek { slot_index: 2 },
+    )
+    .unwrap();
     assert!(matches!(
-        game.apply_action(&mut state, &pid(0), CaboAction::InitialPeek { slot_index: 3 }),
+        game.apply_action(
+            &mut state,
+            &pid(0),
+            CaboAction::InitialPeek { slot_index: 3 }
+        ),
         Err(GameActionError::RuleViolation(_))
     ));
     game.apply_action(&mut state, &pid(0), CaboAction::ConfirmReady)
@@ -270,10 +290,18 @@ fn initial_peek_validation_and_anti_cheat_projection() {
 
     // Finish remaining players.
     for i in 1..3 {
-        game.apply_action(&mut state, &pid(i), CaboAction::InitialPeek { slot_index: 0 })
-            .unwrap();
-        game.apply_action(&mut state, &pid(i), CaboAction::InitialPeek { slot_index: 1 })
-            .unwrap();
+        game.apply_action(
+            &mut state,
+            &pid(i),
+            CaboAction::InitialPeek { slot_index: 0 },
+        )
+        .unwrap();
+        game.apply_action(
+            &mut state,
+            &pid(i),
+            CaboAction::InitialPeek { slot_index: 1 },
+        )
+        .unwrap();
         game.apply_action(&mut state, &pid(i), CaboAction::ConfirmReady)
             .unwrap();
     }
@@ -291,10 +319,22 @@ fn matching_and_mismatch_exchange_penalties_from_deck() {
 
     // Setup matching pair in p0 hand at slots 1 and 3, known drawn card 2.
     state.hands[0] = vec![
-        CardState { value: 4, face_up: false },
-        CardState { value: 9, face_up: false },
-        CardState { value: 5, face_up: false },
-        CardState { value: 9, face_up: false },
+        CardState {
+            value: 4,
+            face_up: false,
+        },
+        CardState {
+            value: 9,
+            face_up: false,
+        },
+        CardState {
+            value: 5,
+            face_up: false,
+        },
+        CardState {
+            value: 9,
+            face_up: false,
+        },
     ];
     state.bot_memories.get_mut(&pid(0)).unwrap().known_own =
         BTreeMap::from([(0, 4), (1, 9), (2, 5), (3, 9)]);
@@ -324,7 +364,13 @@ fn matching_and_mismatch_exchange_penalties_from_deck() {
     // Hand shrunk to 3 cards: [4, 2 (face-down), 5].
     assert_eq!(state.hands[0].len(), 3);
     assert_eq!(state.hands[0][0].value, 4);
-    assert_eq!(state.hands[0][1], CardState { value: 2, face_up: false });
+    assert_eq!(
+        state.hands[0][1],
+        CardState {
+            value: 2,
+            face_up: false
+        }
+    );
     assert_eq!(state.hands[0][2].value, 5);
     assert_eq!(
         state.bot_memories.get(&pid(0)).unwrap().known_own,
@@ -333,10 +379,22 @@ fn matching_and_mismatch_exchange_penalties_from_deck() {
 
     // Now test 2-card mismatch for p1.
     state.hands[1] = vec![
-        CardState { value: 3, face_up: false },
-        CardState { value: 8, face_up: false },
-        CardState { value: 10, face_up: false },
-        CardState { value: 11, face_up: false },
+        CardState {
+            value: 3,
+            face_up: false,
+        },
+        CardState {
+            value: 8,
+            face_up: false,
+        },
+        CardState {
+            value: 10,
+            face_up: false,
+        },
+        CardState {
+            value: 11,
+            face_up: false,
+        },
     ];
     state.deck.push(1);
     game.apply_action(&mut state, &pid(1), CaboAction::DrawDeck)
@@ -356,14 +414,32 @@ fn matching_and_mismatch_exchange_penalties_from_deck() {
     assert!(!state.hands[1][1].face_up);
     assert!(state.hands[1][2].face_up && state.hands[1][2].value == 10);
     assert!(!state.hands[1][3].face_up);
-    assert_eq!(state.hands[1][4], CardState { value: 1, face_up: false });
+    assert_eq!(
+        state.hands[1][4],
+        CardState {
+            value: 1,
+            face_up: false
+        }
+    );
 
     // Now test 3-card mismatch for p0 (adds drawn card + 1 extra penalty card face-down).
     state.hands[0] = vec![
-        CardState { value: 6, face_up: false },
-        CardState { value: 6, face_up: false },
-        CardState { value: 7, face_up: false },
-        CardState { value: 2, face_up: false },
+        CardState {
+            value: 6,
+            face_up: false,
+        },
+        CardState {
+            value: 6,
+            face_up: false,
+        },
+        CardState {
+            value: 7,
+            face_up: false,
+        },
+        CardState {
+            value: 2,
+            face_up: false,
+        },
     ];
     state.deck.push(13); // extra penalty card (drawn second)
     state.deck.push(0); // drawn card
@@ -381,8 +457,20 @@ fn matching_and_mismatch_exchange_penalties_from_deck() {
     assert!(ev3.iter().any(|e| e.sfx == SfxCue::Penalty));
     assert_eq!(state.hands[0].len(), 6);
     assert!(state.hands[0][0].face_up && state.hands[0][1].face_up && state.hands[0][2].face_up);
-    assert_eq!(state.hands[0][4], CardState { value: 0, face_up: false });
-    assert_eq!(state.hands[0][5], CardState { value: 13, face_up: false });
+    assert_eq!(
+        state.hands[0][4],
+        CardState {
+            value: 0,
+            face_up: false
+        }
+    );
+    assert_eq!(
+        state.hands[0][5],
+        CardState {
+            value: 13,
+            face_up: false
+        }
+    );
 }
 
 #[test]
@@ -417,7 +505,13 @@ fn discard_drawn_stays_face_up_and_shows_on_tv() {
         },
     )
     .unwrap();
-    assert_eq!(state.hands[0][2], CardState { value: 1, face_up: true });
+    assert_eq!(
+        state.hands[0][2],
+        CardState {
+            value: 1,
+            face_up: true
+        }
+    );
     let view_other = game.project_for_player(&state, Some(&pid(1)));
     assert_eq!(view_other.players[0].cards[2].value, Some(1));
 
@@ -437,7 +531,13 @@ fn discard_drawn_stays_face_up_and_shows_on_tv() {
     .unwrap();
     assert_eq!(state.hands[1].len(), 5);
     assert!(state.hands[1][0].face_up && state.hands[1][1].face_up);
-    assert_eq!(state.hands[1][4], CardState { value: 2, face_up: true });
+    assert_eq!(
+        state.hands[1][4],
+        CardState {
+            value: 2,
+            face_up: true
+        }
+    );
 }
 
 #[test]
@@ -455,10 +555,17 @@ fn abilities_peek_spy_swap_and_skip() {
         .unwrap();
     assert_eq!(state.turn_stage, TurnStage::AbilityPeekOwn);
     let ev = game
-        .apply_action(&mut state, &pid(0), CaboAction::UsePeekOwn { slot_index: 3 })
+        .apply_action(
+            &mut state,
+            &pid(0),
+            CaboAction::UsePeekOwn { slot_index: 3 },
+        )
         .unwrap();
     assert_eq!(
-        ev[0].private_reveal.as_ref().map(|r| (r.recipient.clone(), r.reason)),
+        ev[0]
+            .private_reveal
+            .as_ref()
+            .map(|r| (r.recipient.clone(), r.reason)),
         Some((pid(0), RevealReason::PeekOwn))
     );
     assert!(!state.hands[0][3].face_up);
@@ -501,8 +608,14 @@ fn abilities_peek_spy_swap_and_skip() {
     assert!(!state.hands[0][2].face_up);
 
     // 11 -> Swap preserves each card's face_up flag
-    state.hands[0][0] = CardState { value: 12, face_up: true };
-    state.hands[1][1] = CardState { value: 0, face_up: false };
+    state.hands[0][0] = CardState {
+        value: 12,
+        face_up: true,
+    };
+    state.hands[1][1] = CardState {
+        value: 0,
+        face_up: false,
+    };
     state.deck.push(11);
     game.apply_action(&mut state, &pid(0), CaboAction::DrawDeck)
         .unwrap();
@@ -519,8 +632,20 @@ fn abilities_peek_spy_swap_and_skip() {
         },
     )
     .unwrap();
-    assert_eq!(state.hands[0][0], CardState { value: 0, face_up: false });
-    assert_eq!(state.hands[1][1], CardState { value: 12, face_up: true });
+    assert_eq!(
+        state.hands[0][0],
+        CardState {
+            value: 0,
+            face_up: false
+        }
+    );
+    assert_eq!(
+        state.hands[1][1],
+        CardState {
+            value: 12,
+            face_up: true
+        }
+    );
 
     // SkipAbility works.
     state.deck.push(12);
@@ -542,10 +667,16 @@ fn cabo_tie_success_fail_penalty_and_next_starter() {
     complete_initial_peeks(&game, &mut state);
 
     // Set p0 and p1 tied at 4, p2 at 10. p0 calls CABO and wins tie (0 points).
-    for (i, vals) in [[1, 1, 1, 1], [2, 0, 1, 1], [3, 3, 2, 2]].iter().enumerate() {
+    for (i, vals) in [[1, 1, 1, 1], [2, 0, 1, 1], [3, 3, 2, 2]]
+        .iter()
+        .enumerate()
+    {
         state.hands[i] = vals
             .iter()
-            .map(|&v| CardState { value: v, face_up: false })
+            .map(|&v| CardState {
+                value: v,
+                face_up: false,
+            })
             .collect();
     }
 
@@ -561,11 +692,15 @@ fn cabo_tie_success_fail_penalty_and_next_starter() {
     // p1 and p2 draw & discard harmless 0s so sums stay unchanged.
     state.deck.push(0);
     state.deck.push(0);
-    game.apply_action(&mut state, &pid(1), CaboAction::DrawDeck).unwrap();
-    game.apply_action(&mut state, &pid(1), CaboAction::DiscardDrawn).unwrap();
+    game.apply_action(&mut state, &pid(1), CaboAction::DrawDeck)
+        .unwrap();
+    game.apply_action(&mut state, &pid(1), CaboAction::DiscardDrawn)
+        .unwrap();
     assert_eq!(state.phase, CaboPhase::Playing);
-    game.apply_action(&mut state, &pid(2), CaboAction::DrawDeck).unwrap();
-    game.apply_action(&mut state, &pid(2), CaboAction::DiscardDrawn).unwrap();
+    game.apply_action(&mut state, &pid(2), CaboAction::DrawDeck)
+        .unwrap();
+    game.apply_action(&mut state, &pid(2), CaboAction::DiscardDrawn)
+        .unwrap();
 
     assert_eq!(state.phase, CaboPhase::RoundEnd);
     let summary = state.last_round_summary.as_ref().unwrap();
@@ -584,16 +719,39 @@ fn cabo_tie_success_fail_penalty_and_next_starter() {
 
     // Verify failed CABO adds penalty (+10) and clockwise tiebreak starter selection.
     complete_initial_peeks(&game, &mut state);
-    state.hands[0] = [5, 5, 5, 5].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
-    state.hands[1] = [1, 1, 1, 1].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
-    state.hands[2] = [1, 1, 1, 1].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
+    state.hands[0] = [5, 5, 5, 5]
+        .into_iter()
+        .map(|v| CardState {
+            value: v,
+            face_up: false,
+        })
+        .collect();
+    state.hands[1] = [1, 1, 1, 1]
+        .into_iter()
+        .map(|v| CardState {
+            value: v,
+            face_up: false,
+        })
+        .collect();
+    state.hands[2] = [1, 1, 1, 1]
+        .into_iter()
+        .map(|v| CardState {
+            value: v,
+            face_up: false,
+        })
+        .collect();
     state.deck.push(0);
     state.deck.push(0);
-    game.apply_action(&mut state, &pid(0), CaboAction::CallCabo).unwrap();
-    game.apply_action(&mut state, &pid(1), CaboAction::DrawDeck).unwrap();
-    game.apply_action(&mut state, &pid(1), CaboAction::DiscardDrawn).unwrap();
-    game.apply_action(&mut state, &pid(2), CaboAction::DrawDeck).unwrap();
-    game.apply_action(&mut state, &pid(2), CaboAction::DiscardDrawn).unwrap();
+    game.apply_action(&mut state, &pid(0), CaboAction::CallCabo)
+        .unwrap();
+    game.apply_action(&mut state, &pid(1), CaboAction::DrawDeck)
+        .unwrap();
+    game.apply_action(&mut state, &pid(1), CaboAction::DiscardDrawn)
+        .unwrap();
+    game.apply_action(&mut state, &pid(2), CaboAction::DrawDeck)
+        .unwrap();
+    game.apply_action(&mut state, &pid(2), CaboAction::DiscardDrawn)
+        .unwrap();
 
     let summary2 = state.last_round_summary.as_ref().unwrap();
     assert_eq!(summary2.cabo_success, Some(false));
@@ -610,20 +768,46 @@ fn cabo_tie_success_fail_penalty_and_next_starter() {
 fn kamikaze_overrides_cabo_and_respects_toggle() {
     let game = CaboGame;
     let mut rules = CaboRules::default();
-    let mut state = game.new_match(&make_players(3), &rules.to_map(), 11).unwrap();
+    let mut state = game
+        .new_match(&make_players(3), &rules.to_map(), 11)
+        .unwrap();
     complete_initial_peeks(&game, &mut state);
 
-    state.hands[0] = [0, 0, 1, 1].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
-    state.hands[1] = [13, 12, 13, 12].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
-    state.hands[2] = [2, 2, 2, 2].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
+    state.hands[0] = [0, 0, 1, 1]
+        .into_iter()
+        .map(|v| CardState {
+            value: v,
+            face_up: false,
+        })
+        .collect();
+    state.hands[1] = [13, 12, 13, 12]
+        .into_iter()
+        .map(|v| CardState {
+            value: v,
+            face_up: false,
+        })
+        .collect();
+    state.hands[2] = [2, 2, 2, 2]
+        .into_iter()
+        .map(|v| CardState {
+            value: v,
+            face_up: false,
+        })
+        .collect();
     state.deck.push(0);
     state.deck.push(0);
 
-    game.apply_action(&mut state, &pid(0), CaboAction::CallCabo).unwrap();
-    game.apply_action(&mut state, &pid(1), CaboAction::DrawDeck).unwrap();
-    game.apply_action(&mut state, &pid(1), CaboAction::DiscardDrawn).unwrap();
-    game.apply_action(&mut state, &pid(2), CaboAction::DrawDeck).unwrap();
-    let ev = game.apply_action(&mut state, &pid(2), CaboAction::DiscardDrawn).unwrap();
+    game.apply_action(&mut state, &pid(0), CaboAction::CallCabo)
+        .unwrap();
+    game.apply_action(&mut state, &pid(1), CaboAction::DrawDeck)
+        .unwrap();
+    game.apply_action(&mut state, &pid(1), CaboAction::DiscardDrawn)
+        .unwrap();
+    game.apply_action(&mut state, &pid(2), CaboAction::DrawDeck)
+        .unwrap();
+    let ev = game
+        .apply_action(&mut state, &pid(2), CaboAction::DiscardDrawn)
+        .unwrap();
     assert!(ev.iter().any(|e| e.sfx == SfxCue::Kamikaze));
 
     let summary = state.last_round_summary.as_ref().unwrap();
@@ -635,14 +819,31 @@ fn kamikaze_overrides_cabo_and_respects_toggle() {
 
     // Disabled kamikaze scores normally.
     rules.kamikaze_enabled = false;
-    let mut state_off = game.new_match(&make_players(2), &rules.to_map(), 11).unwrap();
+    let mut state_off = game
+        .new_match(&make_players(2), &rules.to_map(), 11)
+        .unwrap();
     complete_initial_peeks(&game, &mut state_off);
-    state_off.hands[0] = [12, 12, 13, 13].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
-    state_off.hands[1] = [1, 1, 1, 1].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
+    state_off.hands[0] = [12, 12, 13, 13]
+        .into_iter()
+        .map(|v| CardState {
+            value: v,
+            face_up: false,
+        })
+        .collect();
+    state_off.hands[1] = [1, 1, 1, 1]
+        .into_iter()
+        .map(|v| CardState {
+            value: v,
+            face_up: false,
+        })
+        .collect();
     state_off.deck.push(0);
-    game.apply_action(&mut state_off, &pid(0), CaboAction::CallCabo).unwrap();
-    game.apply_action(&mut state_off, &pid(1), CaboAction::DrawDeck).unwrap();
-    game.apply_action(&mut state_off, &pid(1), CaboAction::DiscardDrawn).unwrap();
+    game.apply_action(&mut state_off, &pid(0), CaboAction::CallCabo)
+        .unwrap();
+    game.apply_action(&mut state_off, &pid(1), CaboAction::DrawDeck)
+        .unwrap();
+    game.apply_action(&mut state_off, &pid(1), CaboAction::DiscardDrawn)
+        .unwrap();
     let summary_off = state_off.last_round_summary.as_ref().unwrap();
     assert_eq!(summary_off.kamikaze_player, None);
     assert_eq!(summary_off.player_results[0].round_delta, 60); // 50 + 10 fail penalty
@@ -660,17 +861,33 @@ fn exact_reset_respects_max_resets_and_strict_target_end() {
         kamikaze_enabled: false,
         ..CaboRules::default()
     };
-    let mut state = game.new_match(&make_players(2), &rules.to_map(), 21).unwrap();
+    let mut state = game
+        .new_match(&make_players(2), &rules.to_map(), 21)
+        .unwrap();
 
     // Hit 100 once -> resets to 50, game continues.
     state.total_scores = vec![50, 0];
     complete_initial_peeks(&game, &mut state);
-    state.hands[0] = [12, 12, 13, 13].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
-    state.hands[1] = [0, 0, 0, 0].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
+    state.hands[0] = [12, 12, 13, 13]
+        .into_iter()
+        .map(|v| CardState {
+            value: v,
+            face_up: false,
+        })
+        .collect();
+    state.hands[1] = [0, 0, 0, 0]
+        .into_iter()
+        .map(|v| CardState {
+            value: v,
+            face_up: false,
+        })
+        .collect();
     state.deck.clear(); // forces deck depletion end on turn finish
     state.deck.push(0);
-    game.apply_action(&mut state, &pid(0), CaboAction::DrawDeck).unwrap();
-    game.apply_action(&mut state, &pid(0), CaboAction::DiscardDrawn).unwrap();
+    game.apply_action(&mut state, &pid(0), CaboAction::DrawDeck)
+        .unwrap();
+    game.apply_action(&mut state, &pid(0), CaboAction::DiscardDrawn)
+        .unwrap();
     assert_eq!(state.phase, CaboPhase::RoundEnd);
     assert_eq!(state.total_scores[0], 50);
     assert_eq!(state.resets_used[0], 1);
@@ -681,12 +898,26 @@ fn exact_reset_respects_max_resets_and_strict_target_end() {
     game.start_next_round(&mut state, 22).unwrap();
     complete_initial_peeks(&game, &mut state);
     state.active_player_idx = 0;
-    state.hands[0] = [12, 12, 13, 13].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
-    state.hands[1] = [0, 0, 0, 0].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
+    state.hands[0] = [12, 12, 13, 13]
+        .into_iter()
+        .map(|v| CardState {
+            value: v,
+            face_up: false,
+        })
+        .collect();
+    state.hands[1] = [0, 0, 0, 0]
+        .into_iter()
+        .map(|v| CardState {
+            value: v,
+            face_up: false,
+        })
+        .collect();
     state.deck.clear();
     state.deck.push(0);
-    game.apply_action(&mut state, &pid(0), CaboAction::DrawDeck).unwrap();
-    game.apply_action(&mut state, &pid(0), CaboAction::DiscardDrawn).unwrap();
+    game.apply_action(&mut state, &pid(0), CaboAction::DrawDeck)
+        .unwrap();
+    game.apply_action(&mut state, &pid(0), CaboAction::DiscardDrawn)
+        .unwrap();
     assert_eq!(state.phase, CaboPhase::RoundEnd);
     assert_eq!(state.total_scores[0], 100);
     assert!(!state.last_round_summary.as_ref().unwrap().player_results[0].reset_triggered);
@@ -695,12 +926,26 @@ fn exact_reset_respects_max_resets_and_strict_target_end() {
     game.start_next_round(&mut state, 23).unwrap();
     complete_initial_peeks(&game, &mut state);
     state.active_player_idx = 0;
-    state.hands[0] = [1, 0, 0, 0].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
-    state.hands[1] = [0, 0, 0, 0].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
+    state.hands[0] = [1, 0, 0, 0]
+        .into_iter()
+        .map(|v| CardState {
+            value: v,
+            face_up: false,
+        })
+        .collect();
+    state.hands[1] = [0, 0, 0, 0]
+        .into_iter()
+        .map(|v| CardState {
+            value: v,
+            face_up: false,
+        })
+        .collect();
     state.deck.clear();
     state.deck.push(0);
-    game.apply_action(&mut state, &pid(0), CaboAction::DrawDeck).unwrap();
-    game.apply_action(&mut state, &pid(0), CaboAction::DiscardDrawn).unwrap();
+    game.apply_action(&mut state, &pid(0), CaboAction::DrawDeck)
+        .unwrap();
+    game.apply_action(&mut state, &pid(0), CaboAction::DiscardDrawn)
+        .unwrap();
     assert_eq!(state.phase, CaboPhase::GameOver);
     assert!(game.is_match_over(&state));
     assert_eq!(state.winner_ids, vec![pid(1)]);
@@ -711,49 +956,97 @@ fn fixed_rounds_and_high_stakes_double_reset() {
     let game = CaboGame;
     let presets = built_in_presets();
     let high_stakes = presets.iter().find(|p| p.id == "high-stakes").unwrap();
-    let mut state = game.new_match(&make_players(2), &high_stakes.values, 33).unwrap();
+    let mut state = game
+        .new_match(&make_players(2), &high_stakes.values, 33)
+        .unwrap();
 
     for expected_resets in 1..=2u8 {
         state.total_scores[0] = 100;
         complete_initial_peeks(&game, &mut state);
         state.active_player_idx = 0;
-        state.hands[0] = [12, 12, 13, 13].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
-        state.hands[1] = [0, 0, 0, 0].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
+        state.hands[0] = [12, 12, 13, 13]
+            .into_iter()
+            .map(|v| CardState {
+                value: v,
+                face_up: false,
+            })
+            .collect();
+        state.hands[1] = [0, 0, 0, 0]
+            .into_iter()
+            .map(|v| CardState {
+                value: v,
+                face_up: false,
+            })
+            .collect();
         state.rules.kamikaze_enabled = false;
         state.deck.clear();
         state.deck.push(0);
-        game.apply_action(&mut state, &pid(0), CaboAction::DrawDeck).unwrap();
-        game.apply_action(&mut state, &pid(0), CaboAction::DiscardDrawn).unwrap();
+        game.apply_action(&mut state, &pid(0), CaboAction::DrawDeck)
+            .unwrap();
+        game.apply_action(&mut state, &pid(0), CaboAction::DiscardDrawn)
+            .unwrap();
         assert_eq!(state.total_scores[0], 75);
         assert_eq!(state.resets_used[0], expected_resets);
-        game.start_next_round(&mut state, 33 + expected_resets as u64).unwrap();
+        game.start_next_round(&mut state, 33 + expected_resets as u64)
+            .unwrap();
     }
 
     // 3rd hit stays at 150 (no reset left).
     state.total_scores[0] = 100;
     complete_initial_peeks(&game, &mut state);
     state.active_player_idx = 0;
-    state.hands[0] = [12, 12, 13, 13].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
-    state.hands[1] = [0, 0, 0, 0].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
+    state.hands[0] = [12, 12, 13, 13]
+        .into_iter()
+        .map(|v| CardState {
+            value: v,
+            face_up: false,
+        })
+        .collect();
+    state.hands[1] = [0, 0, 0, 0]
+        .into_iter()
+        .map(|v| CardState {
+            value: v,
+            face_up: false,
+        })
+        .collect();
     state.deck.clear();
     state.deck.push(0);
-    game.apply_action(&mut state, &pid(0), CaboAction::DrawDeck).unwrap();
-    game.apply_action(&mut state, &pid(0), CaboAction::DiscardDrawn).unwrap();
+    game.apply_action(&mut state, &pid(0), CaboAction::DrawDeck)
+        .unwrap();
+    game.apply_action(&mut state, &pid(0), CaboAction::DiscardDrawn)
+        .unwrap();
     assert_eq!(state.total_scores[0], 150);
     assert_eq!(state.resets_used[0], 2);
 
     // Fixed rounds ends cleanly on round 3.
-    let blitz = presets.iter().find(|p| p.id == "three-round-blitz").unwrap();
+    let blitz = presets
+        .iter()
+        .find(|p| p.id == "three-round-blitz")
+        .unwrap();
     let mut bstate = game.new_match(&make_players(2), &blitz.values, 44).unwrap();
     for round in 1..=3 {
         complete_initial_peeks(&game, &mut bstate);
-        bstate.hands[0] = [1, 1, 1, 1].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
-        bstate.hands[1] = [2, 2, 2, 2].into_iter().map(|v| CardState { value: v, face_up: false }).collect();
+        bstate.hands[0] = [1, 1, 1, 1]
+            .into_iter()
+            .map(|v| CardState {
+                value: v,
+                face_up: false,
+            })
+            .collect();
+        bstate.hands[1] = [2, 2, 2, 2]
+            .into_iter()
+            .map(|v| CardState {
+                value: v,
+                face_up: false,
+            })
+            .collect();
         bstate.deck.clear();
         bstate.deck.push(0);
         let active_id = bstate.players[bstate.active_player_idx].id.clone();
-        game.apply_action(&mut bstate, &active_id, CaboAction::DrawDeck).unwrap();
-        game.apply_action(&mut bstate, &active_id, CaboAction::DiscardDrawn).unwrap();
+        game.apply_action(&mut bstate, &active_id, CaboAction::DrawDeck)
+            .unwrap();
+        game.apply_action(&mut bstate, &active_id, CaboAction::DiscardDrawn)
+            .unwrap();
         if round < 3 {
             assert_eq!(bstate.phase, CaboPhase::RoundEnd);
             game.start_next_round(&mut bstate, 44 + round).unwrap();

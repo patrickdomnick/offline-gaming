@@ -5,5 +5,37 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = []
+desktop-audio = ["bevy/audio"]
+gamepad = ["bevy/bevy_gilrs"]
+solari = ["bevy/bevy_solari"]
+wayland = ["bevy/wayland"]
+
 [dependencies]
+platform-core.workspace = true
+game-cabo.workspace = true
 offline-gaming-server.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tokio.workspace = true
+qrcode = { version = "0.15.0", default-features = false }
+bevy = { workspace = true, features = [
+  "default_app",
+  "3d_bevy_render",
+  "ui_api",
+  "ui_bevy_render",
+  "scene",
+  "picking",
+  "std",
+  "bevy_winit",
+  "default_font",
+  "multi_threaded",
+  "sysinfo_plugin",
+  "png",
+  "tonemapping_luts",
+  "x11",
+] }

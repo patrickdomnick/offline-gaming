@@ -11,3 +11,16 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 platform-core.workspace = true
 game-cabo.workspace = true
+leptos.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+gloo-net = { workspace = true, features = ["websocket"] }
+gloo-storage.workspace = true
+gloo-timers.workspace = true
+futures-util.workspace = true
+js-sys.workspace = true
+web-sys.workspace = true
+getrandom.workspace = true
+console_error_panic_hook.workspace = true
+serde.workspace = true
+serde_json.workspace = true

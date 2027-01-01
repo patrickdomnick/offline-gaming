@@ -14,5 +14,6 @@ pub use protocol::{
     ServerMsg, SfxCue, TvSnapshot,
 };
 pub use rules::{
-    GameDescriptor, RuleFieldKind, RuleFieldSchema, RulePreset, RuleValue, validate_rules_against_schema,
+    GameDescriptor, RuleFieldKind, RuleFieldSchema, RulePreset, RuleValue,
+    validate_rules_against_schema,
 };
