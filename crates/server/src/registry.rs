@@ -1,5 +1,6 @@
 use platform_core::{
     GameActionError, GameDescriptor, GameEvent, GameModule, PlayerId, PlayerInfo, RuleValue,
+    TableSceneSpec,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -28,6 +29,7 @@ pub trait DynGameState: Send + Sync + 'static {
     fn start_next_round(&mut self, seed: u64) -> Result<Vec<GameEvent>, GameActionError>;
     fn project_for_player_json(&self, viewer: Option<&PlayerId>) -> serde_json::Value;
     fn project_for_tv_json(&self) -> serde_json::Value;
+    fn project_table_scene(&self) -> TableSceneSpec;
     fn is_match_over(&self) -> bool;
     fn step_bot(
         &mut self,
@@ -99,6 +101,10 @@ impl<M: GameModule> DynGameState for ModuleStateAdapter<M> {
     fn project_for_tv_json(&self) -> serde_json::Value {
         let view = self.module.project_for_tv(&self.state);
         serde_json::to_value(view).unwrap_or(serde_json::Value::Null)
+    }
+
+    fn project_table_scene(&self) -> TableSceneSpec {
+        self.module.project_table_scene(&self.state)
     }
 
     fn is_match_over(&self) -> bool {

@@ -1,5 +1,5 @@
-use crate::{GameDescriptor, PlayerId, PlayerInfo, RevealReason, RuleValue, SfxCue};
-use serde::{Serialize, de::DeserializeOwned};
+use crate::{GameDescriptor, PlayerId, PlayerInfo, RevealReason, RuleValue, SfxCue, TableSceneSpec};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use thiserror::Error;
 
@@ -18,13 +18,29 @@ pub enum GameActionError {
     RuleViolation(String),
 }
 
-/// Strictly private one-shot reveal produced by a game action (e.g. CABO Peek/Spy).
+/// One privately revealed card (supports single peeks like CABO and multi-card peeks like See the Future).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevealedCard {
+    pub card_key: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sublabel: Option<String>,
+    pub accent_hex: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numeric_value: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_index: Option<usize>,
+}
+
+/// Strictly private one-shot reveal produced by a game action (e.g. CABO Peek/Spy, See the Future).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrivateRevealEvent {
     pub recipient: PlayerId,
-    pub owner_id: PlayerId,
-    pub slot_index: usize,
-    pub card_value: u8,
+    pub title: String,
+    pub subtitle: String,
+    pub cards: Vec<RevealedCard>,
     pub reason: RevealReason,
 }
 
@@ -59,14 +75,15 @@ impl GameEvent {
 }
 
 /// Strongly-typed game plugin contract implemented by every game (`game-cabo`,
-/// and future `game-uno`, `game-skyjo`, `game-flip7`).
+/// `game-uno`, `game-flip7`, `game-flip7-vengeance`, `game-nope`, `game-skyjo`,
+/// `game-exploding-kittens`, `game-wizard`).
 pub trait GameModule: Send + Sync + 'static {
     type State: Send + Sync + 'static;
     type Action: Serialize + DeserializeOwned + Send + Sync + 'static;
     type PlayerView: Serialize + DeserializeOwned + Send + Sync + 'static;
     type TvView: Serialize + DeserializeOwned + Send + Sync + 'static;
 
-    /// Returns metadata, rule schema, default rules, and built-in presets.
+    /// Returns metadata, rule schema, default rules, built-in presets, and moddable card keys.
     fn descriptor(&self) -> GameDescriptor;
 
     /// Validates a rule configuration before starting or updating lobby settings.
@@ -103,8 +120,11 @@ pub trait GameModule: Send + Sync + 'static {
         viewer: Option<&PlayerId>,
     ) -> Self::PlayerView;
 
-    /// Projects public state for the TV display.
+    /// Projects public state for the browser `/tv` display.
     fn project_for_tv(&self, state: &Self::State) -> Self::TvView;
+
+    /// Projects a universal 3D table scene for the desktop Bevy 3D TV renderer.
+    fn project_table_scene(&self, state: &Self::State) -> TableSceneSpec;
 
     /// Returns `true` when the entire match has finished (winner decided).
     fn is_match_over(&self, state: &Self::State) -> bool;

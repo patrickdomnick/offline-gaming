@@ -27,6 +27,10 @@ struct Args {
     #[arg(long)]
     data_dir: Option<PathBuf>,
 
+    /// Optional directory containing zero-code Visual Packs (defaults to <data_dir>/packs).
+    #[arg(long)]
+    packs_dir: Option<PathBuf>,
+
     /// Optional runtime directory overriding the embedded web-dist bundle.
     #[arg(long)]
     web_dir: Option<PathBuf>,
@@ -59,6 +63,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         port: args.port,
         room_code: args.room_code,
         data_dir: args.data_dir,
+        packs_dir: args.packs_dir,
         web_dir: args.web_dir,
         enable_mdns: !args.no_mdns,
         mdns_hostname: args.mdns_hostname,

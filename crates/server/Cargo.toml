@@ -25,6 +25,7 @@ qrcode.workspace = true
 rust-embed.workspace = true
 mime_guess.workspace = true
 directories.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 tokio-tungstenite.workspace = true

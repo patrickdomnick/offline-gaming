@@ -246,9 +246,9 @@ fn initial_peek_validation_and_anti_cheat_projection() {
         .unwrap();
     let reveal = ev[0].private_reveal.as_ref().unwrap();
     assert_eq!(reveal.recipient, pid(0));
-    assert_eq!(reveal.owner_id, pid(0));
-    assert_eq!(reveal.slot_index, 0);
-    assert_eq!(reveal.card_value, state.hands[0][0].value);
+    assert_eq!(reveal.cards[0].owner_id, Some(pid(0)));
+    assert_eq!(reveal.cards[0].slot_index, Some(0));
+    assert_eq!(reveal.cards[0].numeric_value, Some(state.hands[0][0].value));
     assert_eq!(reveal.reason, RevealReason::InitialPeek);
 
     // Projection MUST still strip the value even for p0!
@@ -602,8 +602,8 @@ fn abilities_peek_spy_swap_and_skip() {
         ev[0]
             .private_reveal
             .as_ref()
-            .map(|r| (&r.recipient, &r.owner_id, r.reason)),
-        Some((&pid(1), &pid(0), RevealReason::SpyOther))
+            .map(|r| (&r.recipient, r.cards[0].owner_id.as_ref(), r.reason)),
+        Some((&pid(1), Some(&pid(0)), RevealReason::SpyOther))
     );
     assert!(!state.hands[0][2].face_up);
 

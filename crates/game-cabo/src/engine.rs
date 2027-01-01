@@ -5,8 +5,9 @@ use crate::types::{
     PlayerTableView, RoundSummary, TurnStage, VisibleCardSlot, card_ability,
 };
 use platform_core::{
-    GameActionError, GameDescriptor, GameEvent, GameModule, PlayerId, PlayerInfo,
-    PrivateRevealEvent, RevealReason, RuleValue, SfxCue,
+    CardKeySpec, GameActionError, GameDescriptor, GameEvent, GameModule, PlayerId, PlayerInfo,
+    PrivateRevealEvent, RevealReason, RevealedCard, RuleValue, SceneCard, SceneSeat, SceneStanding,
+    SeatCardLayout, SfxCue, TableSceneSpec,
 };
 use rand::SeedableRng;
 use rand::seq::SliceRandom;
@@ -76,6 +77,19 @@ impl GameModule for CaboGame {
     type TvView = CaboTvView;
 
     fn descriptor(&self) -> GameDescriptor {
+        let mut card_keys = vec![CardKeySpec::new("back", "Card Back", "Back")];
+        for v in 0..=13u8 {
+            let (label, category) = match v {
+                0 => ("0 (Crown)".to_owned(), "Low"),
+                7 | 8 => (format!("{v} (PEEK)"), "Ability"),
+                9 | 10 => (format!("{v} (SPY)"), "Ability"),
+                11 | 12 => (format!("{v} (SWAP)"), "Ability"),
+                13 => ("13 (Risk)".to_owned(), "High"),
+                _ => (v.to_string(), "Number"),
+            };
+            card_keys.push(CardKeySpec::new(format!("rank_{v}"), label, category));
+        }
+
         GameDescriptor {
             id: GAME_ID.into(),
             name: "CABO (2nd Edition)".into(),
@@ -85,6 +99,7 @@ impl GameModule for CaboGame {
             rule_schema: rule_schema(),
             default_rules: CaboRules::default().to_map(),
             built_in_presets: built_in_presets(),
+            card_keys,
         }
     }
 
@@ -282,6 +297,192 @@ impl GameModule for CaboGame {
         }
     }
 
+    fn project_table_scene(&self, state: &Self::State) -> TableSceneSpec {
+        let phase_label = match state.phase {
+            CaboPhase::InitialPeek => "PEEK 2 CARDS".to_owned(),
+            CaboPhase::Playing => match state.turn_stage {
+                TurnStage::ChooseAction => "CHOOSE ACTION".to_owned(),
+                TurnStage::DecideDrawnCard => "DECIDE DRAWN CARD".to_owned(),
+                TurnStage::PlaceDiscardCard => "PLACE DISCARD".to_owned(),
+                TurnStage::AbilityPeekOwn => "PEEK ABILITY".to_owned(),
+                TurnStage::AbilitySpyOther => "SPY ABILITY".to_owned(),
+                TurnStage::AbilitySwap => "SWAP ABILITY".to_owned(),
+            },
+            CaboPhase::RoundEnd => "ROUND END".to_owned(),
+            CaboPhase::GameOver => "GAME OVER".to_owned(),
+        };
+
+        let (banner_text, banner_accent_hex) = if state.phase == CaboPhase::Playing
+            && let Some(cidx) = state.cabo_caller_idx
+        {
+            let caller = &state.players[cidx].name;
+            (
+                Some(format!(
+                    "{caller} CALLED CABO! ({} turn(s) left)",
+                    state.final_turns_left
+                )),
+                Some("#ff4d9e".to_owned()),
+            )
+        } else {
+            (None, None)
+        };
+
+        let discard_top = state
+            .discard
+            .last()
+            .copied()
+            .map(|v| cabo_scene_card(v, true, None));
+
+        let seats = state
+            .players
+            .iter()
+            .enumerate()
+            .map(|(idx, p)| {
+                let is_active = state.phase == CaboPhase::Playing && idx == state.active_player_idx;
+                let called_cabo = state.cabo_caller_idx == Some(idx);
+                let show_all = matches!(state.phase, CaboPhase::RoundEnd | CaboPhase::GameOver);
+                let cards = state.hands[idx]
+                    .iter()
+                    .map(|c| {
+                        if c.face_up || show_all {
+                            cabo_scene_card(c.value, true, Some(p.id.clone()))
+                        } else {
+                            SceneCard::face_down(Some(p.id.clone()))
+                        }
+                    })
+                    .collect();
+                let status_badge = if called_cabo {
+                    Some("CABO!".to_owned())
+                } else if state.phase == CaboPhase::InitialPeek && state.initial_ready[idx] {
+                    Some("READY".to_owned())
+                } else {
+                    None
+                };
+
+                SceneSeat {
+                    player_id: p.id.clone(),
+                    name: p.name.clone(),
+                    avatar: p.avatar,
+                    is_bot: p.is_bot,
+                    connected: p.connected,
+                    is_active,
+                    is_highlighted: called_cabo,
+                    status_badge,
+                    score_label: format!("{} pts", state.total_scores[idx]),
+                    layout: SeatCardLayout::Row,
+                    cards,
+                }
+            })
+            .collect();
+
+        let standings = if let Some(summary) = &state.last_round_summary {
+            let mut entries: Vec<SceneStanding> = summary
+                .player_results
+                .iter()
+                .map(|r| {
+                    let is_kamikaze = summary.kamikaze_player.as_ref() == Some(&r.player_id);
+                    let is_caller = summary.cabo_caller.as_ref() == Some(&r.player_id);
+                    let badge = if is_kamikaze {
+                        "KAMIKAZE!".to_owned()
+                    } else if r.reset_triggered {
+                        "RESET!".to_owned()
+                    } else if is_caller && summary.cabo_success == Some(false) {
+                        "FAILED CABO".to_owned()
+                    } else if is_caller {
+                        "CALLED CABO".to_owned()
+                    } else {
+                        String::new()
+                    };
+                    let delta_label = if r.round_delta > r.raw_sum {
+                        format!("+{} (+{} pen)", r.raw_sum, r.round_delta - r.raw_sum)
+                    } else {
+                        format!("+{}", r.round_delta)
+                    };
+                    SceneStanding {
+                        player_id: r.player_id.clone(),
+                        name: r.name.clone(),
+                        avatar: state
+                            .players
+                            .iter()
+                            .find(|p| p.id == r.player_id)
+                            .map(|p| p.avatar)
+                            .unwrap_or_default(),
+                        score: i32::from(r.new_total),
+                        delta_label,
+                        badge,
+                        is_winner: state.winner_ids.contains(&r.player_id) || r.is_winner,
+                    }
+                })
+                .collect();
+            entries.sort_by_key(|s| s.score);
+            entries
+        } else {
+            state
+                .players
+                .iter()
+                .enumerate()
+                .map(|(idx, p)| SceneStanding {
+                    player_id: p.id.clone(),
+                    name: p.name.clone(),
+                    avatar: p.avatar,
+                    score: i32::from(state.total_scores[idx]),
+                    delta_label: String::new(),
+                    badge: String::new(),
+                    is_winner: state.winner_ids.contains(&p.id),
+                })
+                .collect()
+        };
+
+        let rule_summary = match state.rules.end_mode {
+            CaboEndMode::ScoreLimit => format!(
+                "Score Limit: {} pts | Fail Pen: +{} | Reset: {} | Kamikaze: {}",
+                state.rules.target_score,
+                state.rules.cabo_fail_penalty,
+                if state.rules.exact_reset_enabled {
+                    format!("->{}", state.rules.exact_reset_target)
+                } else {
+                    "Off".to_owned()
+                },
+                if state.rules.kamikaze_enabled {
+                    "On"
+                } else {
+                    "Off"
+                }
+            ),
+            CaboEndMode::FixedRounds => format!(
+                "Fixed Rounds: {} | Fail Pen: +{} | Kamikaze: {}",
+                state.rules.fixed_rounds,
+                state.rules.cabo_fail_penalty,
+                if state.rules.kamikaze_enabled {
+                    "On"
+                } else {
+                    "Off"
+                }
+            ),
+        };
+
+        let show_podium = matches!(state.phase, CaboPhase::RoundEnd | CaboPhase::GameOver);
+        TableSceneSpec {
+            game_id: GAME_ID.to_owned(),
+            game_title: "CABO".to_owned(),
+            phase_label,
+            banner_text,
+            banner_accent_hex,
+            round_label: format!("Round {}", state.round_number),
+            deck_count: state.deck.len(),
+            deck_back_key: "back".to_owned(),
+            discard_top,
+            discard_count: state.discard.len(),
+            center_cards: Vec::new(),
+            seats,
+            standings,
+            show_podium,
+            can_next_round: state.phase == CaboPhase::RoundEnd,
+            match_over: state.phase == CaboPhase::GameOver,
+            rule_summary,
+        }
+    }
+
     fn is_match_over(&self, state: &Self::State) -> bool {
         state.phase == CaboPhase::GameOver
     }
@@ -411,13 +612,13 @@ fn apply_initial_peek_action(
             Ok(vec![GameEvent::with_reveal(
                 format!("{name} peeked at card #{}.", slot_index + 1),
                 SfxCue::CardFlip,
-                PrivateRevealEvent {
-                    recipient: player_id.clone(),
-                    owner_id: player_id.clone(),
+                cabo_private_reveal(
+                    player_id.clone(),
+                    player_id.clone(),
                     slot_index,
-                    card_value: value,
-                    reason: RevealReason::InitialPeek,
-                },
+                    value,
+                    RevealReason::InitialPeek,
+                ),
             )])
         }
         CaboAction::ConfirmReady => {
@@ -567,13 +768,13 @@ fn apply_playing_action(
             let mut events = vec![GameEvent::with_reveal(
                 format!("{name} used PEEK on card #{}.", slot_index + 1),
                 SfxCue::CardFlip,
-                PrivateRevealEvent {
-                    recipient: active_id.clone(),
-                    owner_id: active_id,
+                cabo_private_reveal(
+                    active_id.clone(),
+                    active_id,
                     slot_index,
-                    card_value: value,
-                    reason: RevealReason::PeekOwn,
-                },
+                    value,
+                    RevealReason::PeekOwn,
+                ),
             )];
             events.extend(finish_turn(state));
             Ok(events)
@@ -612,13 +813,13 @@ fn apply_playing_action(
                     slot_index + 1
                 ),
                 SfxCue::CardFlip,
-                PrivateRevealEvent {
-                    recipient: active_id,
-                    owner_id: target_player,
+                cabo_private_reveal(
+                    active_id,
+                    target_player,
                     slot_index,
-                    card_value: value,
-                    reason: RevealReason::SpyOther,
-                },
+                    value,
+                    RevealReason::SpyOther,
+                ),
             )];
             events.extend(finish_turn(state));
             Ok(events)
@@ -1045,4 +1246,84 @@ fn compute_match_winners(state: &CaboState) -> Vec<PlayerId> {
         })
         .map(|(_, p)| p.id.clone())
         .collect()
+}
+
+fn cabo_accent_hex(value: u8) -> &'static str {
+    match value {
+        0 => "#ffd43b",
+        1..=6 => "#22b8cf",
+        7 | 8 => "#38d9a9",
+        9 | 10 => "#845ef7",
+        11 | 12 => "#ff4d9e",
+        13 => "#ff5757",
+        _ => "#4c6ef5",
+    }
+}
+
+fn cabo_scene_card(value: u8, face_up: bool, owner_id: Option<PlayerId>) -> SceneCard {
+    if !face_up {
+        return SceneCard::face_down(owner_id);
+    }
+    let sublabel = match value {
+        0 => Some("CROWN".to_owned()),
+        7 | 8 => Some("PEEK".to_owned()),
+        9 | 10 => Some("SPY".to_owned()),
+        11 | 12 => Some("SWAP".to_owned()),
+        13 => Some("RISK 13".to_owned()),
+        _ => None,
+    };
+    SceneCard::face_up(
+        format!("rank_{value}"),
+        value.to_string(),
+        sublabel,
+        cabo_accent_hex(value),
+        owner_id,
+    )
+}
+
+fn cabo_private_reveal(
+    recipient: PlayerId,
+    owner_id: PlayerId,
+    slot_index: usize,
+    value: u8,
+    reason: RevealReason,
+) -> PrivateRevealEvent {
+    let (title, subtitle) = match reason {
+        RevealReason::InitialPeek => (
+            "Initial Peek".to_owned(),
+            format!("Your Card #{} — hold to reveal", slot_index + 1),
+        ),
+        RevealReason::PeekOwn => (
+            "PEEK Ability".to_owned(),
+            format!("Your Card #{} — hold to reveal", slot_index + 1),
+        ),
+        RevealReason::SpyOther => (
+            "SPY Ability".to_owned(),
+            format!("Opponent Card #{} — hold to reveal", slot_index + 1),
+        ),
+        _ => ("Card Reveal".to_owned(), "Hold to reveal".to_owned()),
+    };
+    let sublabel = match value {
+        0 => Some("CROWN".to_owned()),
+        7 | 8 => Some("PEEK".to_owned()),
+        9 | 10 => Some("SPY".to_owned()),
+        11 | 12 => Some("SWAP".to_owned()),
+        13 => Some("RISK 13".to_owned()),
+        _ => None,
+    };
+    PrivateRevealEvent {
+        recipient,
+        title,
+        subtitle,
+        cards: vec![RevealedCard {
+            card_key: format!("rank_{value}"),
+            label: value.to_string(),
+            sublabel,
+            accent_hex: cabo_accent_hex(value).to_owned(),
+            numeric_value: Some(value),
+            owner_id: Some(owner_id),
+            slot_index: Some(slot_index),
+        }],
+        reason,
+    }
 }

@@ -3,6 +3,13 @@ resolver = "2"
 members = [
     "crates/platform-core",
     "crates/game-cabo",
+    "crates/game-uno",
+    "crates/game-flip7",
+    "crates/game-flip7-vengeance",
+    "crates/game-nope",
+    "crates/game-skyjo",
+    "crates/game-exploding-kittens",
+    "crates/game-wizard",
     "crates/server",
     "crates/host-headless",
     "crates/client-web",
@@ -12,6 +19,13 @@ members = [
 default-members = [
     "crates/platform-core",
     "crates/game-cabo",
+    "crates/game-uno",
+    "crates/game-flip7",
+    "crates/game-flip7-vengeance",
+    "crates/game-nope",
+    "crates/game-skyjo",
+    "crates/game-exploding-kittens",
+    "crates/game-wizard",
     "crates/server",
     "crates/host-headless",
 ]
@@ -25,6 +39,13 @@ repository = "https://github.com/patrickdomnick/offline-gaming"
 [workspace.dependencies]
 platform-core = { path = "crates/platform-core" }
 game-cabo = { path = "crates/game-cabo" }
+game-uno = { path = "crates/game-uno" }
+game-flip7 = { path = "crates/game-flip7" }
+game-flip7-vengeance = { path = "crates/game-flip7-vengeance" }
+game-nope = { path = "crates/game-nope" }
+game-skyjo = { path = "crates/game-skyjo" }
+game-exploding-kittens = { path = "crates/game-exploding-kittens" }
+game-wizard = { path = "crates/game-wizard" }
 offline-gaming-server = { path = "crates/server" }
 
 serde = { version = "1.0", features = ["derive"] }
@@ -46,6 +67,7 @@ rust-embed = "8.14.0"
 mime_guess = "2.0"
 clap = { version = "4.5", features = ["derive"] }
 directories = "6.0"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 tokio-tungstenite = "0.30.0"
 
 # WASM client (exact wasm-bindgen pin to match prebuilt wasm-bindgen-cli 0.2.132)
@@ -66,6 +88,16 @@ web-sys = { version = "0.3.109", features = [
     "HtmlInputElement",
     "HtmlButtonElement",
     "HtmlSelectElement",
+    "HtmlAudioElement",
+    "HtmlLinkElement",
+    "HtmlStyleElement",
+    "CssStyleDeclaration",
+    "File",
+    "FileList",
+    "Request",
+    "RequestInit",
+    "Response",
+    "Headers",
     "Element",
     "Event",
     "MouseEvent",

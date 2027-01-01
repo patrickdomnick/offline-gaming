@@ -1,8 +1,12 @@
 use crate::{
-    AvatarId, GameDescriptor, PlayerId, PlayerRole, RoomCode, RulePreset, RuleValue, SessionToken,
+    AvatarId, GameDescriptor, PlayerId, PlayerRole, RevealedCard, RoomCode, RulePreset, RuleValue,
+    SessionToken, TableSceneSpec, VisualPackSummary,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+/// Hard maximum number of seated players supported across the platform and 3D TV ring.
+pub const MAX_ROOM_SEATS: usize = 8;
 
 /// Public player metadata visible to the lobby, all phones, and the TV host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,20 +38,32 @@ pub struct RoomSnapshot {
     pub selected_game_id: String,
     pub active_rules: BTreeMap<String, RuleValue>,
     pub active_preset_id: Option<String>,
+    /// Map of `game_id` -> active Visual Pack ID selected by the Host.
+    #[serde(default)]
+    pub active_packs: BTreeMap<String, String>,
+    #[serde(default = "default_max_seats")]
+    pub max_seats: usize,
     pub players: Vec<PlayerInfo>,
     pub spectators: Vec<PlayerInfo>,
 }
 
-/// Why a card value was momentarily revealed privately to a player.
+fn default_max_seats() -> usize {
+    MAX_ROOM_SEATS
+}
+
+/// Why one or more cards were momentarily revealed privately to a player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RevealReason {
     InitialPeek,
     PeekOwn,
     SpyOther,
+    SeeFuture,
+    SecretInspect,
 }
 
-/// Synthesized audio cue identifiers shared by browser Web Audio and desktop Bevy audio.
+/// Synthesized audio cue identifiers shared by browser Web Audio, Visual Pack overrides,
+/// and desktop Bevy audio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SfxCue {
@@ -62,6 +78,47 @@ pub enum SfxCue {
     RoundEnd,
     Victory,
     Kamikaze,
+    UnoCalled,
+    SkipReverse,
+    DrawPenalty,
+    Bust,
+    FlipSeven,
+    NopeInterrupt,
+    Explosion,
+    Defuse,
+    TrickWon,
+    ColumnClear,
+    BidLocked,
+}
+
+impl SfxCue {
+    /// Returns the canonical snake_case filename key used by Visual Pack `sfx/<key>.{wav,ogg,mp3}`.
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::Join => "join",
+            Self::ButtonTap => "button_tap",
+            Self::CardDeal => "card_deal",
+            Self::CardFlip => "card_flip",
+            Self::CardSwap => "card_swap",
+            Self::AbilityTrigger => "ability_trigger",
+            Self::CaboCalled => "cabo_called",
+            Self::Penalty => "penalty",
+            Self::RoundEnd => "round_end",
+            Self::Victory => "victory",
+            Self::Kamikaze => "kamikaze",
+            Self::UnoCalled => "uno_called",
+            Self::SkipReverse => "skip_reverse",
+            Self::DrawPenalty => "draw_penalty",
+            Self::Bust => "bust",
+            Self::FlipSeven => "flip_seven",
+            Self::NopeInterrupt => "nope_interrupt",
+            Self::Explosion => "explosion",
+            Self::Defuse => "defuse",
+            Self::TrickWon => "trick_won",
+            Self::ColumnClear => "column_clear",
+            Self::BidLocked => "bid_locked",
+        }
+    }
 }
 
 /// A recent event entry displayed in the TV stage banner and phone ticker.
@@ -107,6 +164,12 @@ pub enum ClientMsg {
     SelectGame {
         game_id: String,
     },
+    SelectVisualPack {
+        game_id: String,
+        #[serde(default)]
+        pack_id: Option<String>,
+    },
+    ReloadVisualPacks,
     UpdateRules {
         rules: BTreeMap<String, RuleValue>,
     },
@@ -146,10 +209,14 @@ pub enum ServerMsg {
         room: RoomSnapshot,
         game_catalog: Vec<GameDescriptor>,
         presets: Vec<RulePreset>,
+        #[serde(default)]
+        visual_packs: Vec<VisualPackSummary>,
     },
     RoomUpdated {
         room: RoomSnapshot,
         presets: Vec<RulePreset>,
+        #[serde(default)]
+        visual_packs: Vec<VisualPackSummary>,
     },
     GameState {
         game_id: String,
@@ -157,9 +224,9 @@ pub enum ServerMsg {
     },
     /// One-shot strictly private card reveal. Never persisted inside re-sent `GameState` views.
     PrivateReveal {
-        card_value: u8,
-        owner_id: PlayerId,
-        slot_index: usize,
+        title: String,
+        subtitle: String,
+        cards: Vec<RevealedCard>,
         reason: RevealReason,
     },
     EventFeed {
@@ -183,7 +250,13 @@ pub struct TvSnapshot {
     pub room: RoomSnapshot,
     pub game_catalog: Vec<GameDescriptor>,
     pub presets: Vec<RulePreset>,
+    #[serde(default)]
+    pub visual_packs: Vec<VisualPackSummary>,
+    #[serde(default)]
+    pub active_pack: Option<VisualPackSummary>,
     pub active_game_view: Option<serde_json::Value>,
+    #[serde(default)]
+    pub table_scene: Option<TableSceneSpec>,
     pub recent_events: Vec<EventEntry>,
 }
 
@@ -193,13 +266,37 @@ pub enum HostCommand {
     StartGame,
     NextRound,
     ReturnToLobby,
-    AddBot { name: Option<String> },
-    RemoveBot { bot_id: PlayerId },
-    SelectGame { game_id: String },
-    UpdateRules { rules: BTreeMap<String, RuleValue> },
-    ApplyPreset { preset_id: String },
-    SavePreset { name: String, description: String },
-    DeletePreset { preset_id: String },
-    KickPlayer { target_player_id: PlayerId },
-    TransferHost { target_player_id: PlayerId },
+    AddBot {
+        name: Option<String>,
+    },
+    RemoveBot {
+        bot_id: PlayerId,
+    },
+    SelectGame {
+        game_id: String,
+    },
+    SelectVisualPack {
+        game_id: String,
+        pack_id: Option<String>,
+    },
+    ReloadVisualPacks,
+    UpdateRules {
+        rules: BTreeMap<String, RuleValue>,
+    },
+    ApplyPreset {
+        preset_id: String,
+    },
+    SavePreset {
+        name: String,
+        description: String,
+    },
+    DeletePreset {
+        preset_id: String,
+    },
+    KickPlayer {
+        target_player_id: PlayerId,
+    },
+    TransferHost {
+        target_player_id: PlayerId,
+    },
 }

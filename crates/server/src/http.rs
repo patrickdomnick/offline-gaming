@@ -1,8 +1,10 @@
+use crate::packs::{MAX_PACK_ZIP_BYTES, PackError};
 use crate::presets::PresetError;
 use crate::room::RoomController;
+use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
-use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
+use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -69,7 +71,7 @@ pub fn build_router(room: RoomController, web_dir: Option<PathBuf>) -> Router {
             origin.to_str().is_ok_and(is_local_lan_origin)
         }))
         .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
-        .allow_headers([header::CONTENT_TYPE]);
+        .allow_headers([header::CONTENT_TYPE, HeaderName::from_static("x-session-token")]);
 
     Router::new()
         .route("/api/health", get(health_handler))
@@ -77,6 +79,14 @@ pub fn build_router(room: RoomController, web_dir: Option<PathBuf>) -> Router {
         .route("/api/presets", get(list_presets_handler))
         .route("/api/presets", post(create_preset_handler))
         .route("/api/presets/{id}", delete(delete_preset_handler))
+        .route("/api/packs", get(list_packs_handler))
+        .route(
+            "/api/packs/import",
+            post(import_pack_handler).layer(DefaultBodyLimit::max(MAX_PACK_ZIP_BYTES)),
+        )
+        .route("/api/packs/reload", post(reload_packs_handler))
+        .route("/api/packs/{id}", delete(delete_pack_handler))
+        .route("/packs/{id}/{*asset}", get(pack_asset_handler))
         .route("/ws", get(ws_upgrade_handler))
         .fallback(static_handler)
         .layer(CompressionLayer::new())
@@ -149,6 +159,107 @@ async fn delete_preset_handler(State(state): State<AppState>, Path(id): Path<Str
     }
 }
 
+fn require_host_header(state: &AppState, headers: &axum::http::HeaderMap) -> Result<(), Response> {
+    let token = headers
+        .get("x-session-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if state.room.is_host_session_token(token) {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::FORBIDDEN,
+            Json(ApiError {
+                error: "only the current room host can manage visual packs".to_owned(),
+            }),
+        )
+            .into_response())
+    }
+}
+
+async fn list_packs_handler(State(state): State<AppState>) -> impl IntoResponse {
+    Json(state.room.list_visual_packs())
+}
+
+async fn import_pack_handler(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Err(resp) = require_host_header(&state, &headers) {
+        return resp;
+    }
+    match state.room.import_visual_pack_zip(&body) {
+        Ok(summary) => (StatusCode::CREATED, Json(summary)).into_response(),
+        Err(err) => pack_error_response(err),
+    }
+}
+
+async fn reload_packs_handler(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    if let Err(resp) = require_host_header(&state, &headers) {
+        return resp;
+    }
+    match state.room.reload_visual_packs_http() {
+        Ok(summaries) => (StatusCode::OK, Json(summaries)).into_response(),
+        Err(err) => pack_error_response(err),
+    }
+}
+
+async fn delete_pack_handler(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Err(resp) = require_host_header(&state, &headers) {
+        return resp;
+    }
+    match state.room.delete_visual_pack_http(&id) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => pack_error_response(err),
+    }
+}
+
+async fn pack_asset_handler(
+    State(state): State<AppState>,
+    Path((pack_id, asset)): Path<(String, String)>,
+) -> Response {
+    let Some((bytes, content_type)) = state.room.read_pack_asset(&pack_id, &asset) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+fn pack_error_response(err: PackError) -> Response {
+    let status = match &err {
+        PackError::Invalid(_) => StatusCode::BAD_REQUEST,
+        PackError::NotFound(_) => StatusCode::NOT_FOUND,
+        PackError::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+        PackError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (
+        status,
+        Json(ApiError {
+            error: err.to_string(),
+        }),
+    )
+        .into_response()
+}
+
 async fn ws_upgrade_handler(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
@@ -180,8 +291,6 @@ async fn handle_ws_socket(socket: WebSocket, room: RoomController) {
                 Ok(client_msg) => room.handle_client_msg(conn_id, client_msg),
                 Err(err) => {
                     tracing::debug!(conn_id, error = %err, "Invalid ClientMsg JSON");
-                    // Route a lightweight error via a fresh room helper or ignore malformed junk after closing?
-                    // Sending via room keeps connection lookup synchronized.
                     room.send_parse_error(conn_id, format!("invalid message: {err}"));
                 }
             },

@@ -1,3 +1,4 @@
+use crate::packs::CardKeySpec;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -89,6 +90,8 @@ pub struct GameDescriptor {
     pub rule_schema: Vec<RuleFieldSchema>,
     pub default_rules: BTreeMap<String, RuleValue>,
     pub built_in_presets: Vec<RulePreset>,
+    #[serde(default)]
+    pub card_keys: Vec<CardKeySpec>,
 }
 
 /// Validates a rule map against its declarative [`RuleFieldSchema`].

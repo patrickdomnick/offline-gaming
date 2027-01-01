@@ -178,6 +178,7 @@ async fn http_endpoints_spa_fallback_and_preset_persistence() {
         port: 0,
         room_code: Some("test".into()),
         data_dir: Some(data.path.clone()),
+        packs_dir: None,
         web_dir: None,
         enable_mdns: false,
         mdns_hostname: "play".into(),
@@ -279,6 +280,7 @@ async fn full_multi_client_ws_flow_privacy_reconnect_host_handoff_and_match() {
         port: 0,
         room_code: Some("PLAY".into()),
         data_dir: Some(data.path.clone()),
+        packs_dir: None,
         web_dir: None,
         enable_mdns: false,
         mdns_hostname: "play".into(),
@@ -465,16 +467,15 @@ async fn full_multi_client_ws_flow_privacy_reconnect_host_handoff_and_match() {
     )
     .await;
     let (reveal_msg, _) = ws_recv_until(&mut p1, Duration::from_secs(2), |m| {
-        matches!(m, ServerMsg::PrivateReveal { slot_index: 0, .. })
+        matches!(m, ServerMsg::PrivateReveal { cards, .. } if cards.first().is_some_and(|c| c.slot_index == Some(0)))
     })
     .await;
     assert!(matches!(
         reveal_msg,
-        ServerMsg::PrivateReveal {
-            owner_id,
-            slot_index: 0,
-            ..
-        } if owner_id == p1_id
+        ServerMsg::PrivateReveal { cards, .. }
+            if cards.len() == 1
+                && cards[0].owner_id.as_ref() == Some(&p1_id)
+                && cards[0].slot_index == Some(0)
     ));
 
     // Drain p2 and tv for a brief window and assert NO PrivateReveal arrived.
@@ -721,6 +722,7 @@ async fn threaded_server_wrapper_handles_host_commands_and_snapshots() {
         port: 0,
         room_code: Some("SYNC".into()),
         data_dir: Some(data.path.clone()),
+        packs_dir: None,
         web_dir: None,
         enable_mdns: false,
         mdns_hostname: "play".into(),

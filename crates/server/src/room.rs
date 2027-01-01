@@ -1,9 +1,10 @@
+use crate::packs::{PackError, PackStore};
 use crate::presets::{PresetError, PresetStore};
 use crate::registry::GameRegistry;
 use platform_core::{
-    AvatarId, ClientMsg, EventEntry, GameDescriptor, GameEvent, HostCommand, PlayerId, PlayerInfo,
-    PlayerRole, RoomCode, RoomSnapshot, RoomStatus, RulePreset, RuleValue, ServerMsg, SessionToken,
-    SfxCue, TvSnapshot,
+    AvatarId, ClientMsg, EventEntry, GameDescriptor, GameEvent, HostCommand, MAX_ROOM_SEATS,
+    PlayerId, PlayerInfo, PlayerRole, RoomCode, RoomSnapshot, RoomStatus, RulePreset, RuleValue,
+    ServerMsg, SessionToken, SfxCue, TvSnapshot, VisualPackSummary,
 };
 use rand::RngCore;
 use rand::rngs::OsRng;
@@ -15,8 +16,9 @@ use uuid::Uuid;
 
 const MAX_RECENT_EVENTS: usize = 12;
 const MAX_NAME_CHARS: usize = 20;
-const BOT_NAMES: [&str; 8] = [
-    "Echo", "Pixel", "Turbo", "Byte", "Comet", "Ziggy", "Flux", "Dash",
+const BOT_NAMES: [&str; 12] = [
+    "Echo", "Pixel", "Turbo", "Byte", "Comet", "Ziggy", "Flux", "Dash", "Nova", "Blip", "Quark",
+    "Orbit",
 ];
 
 #[derive(Debug, Clone)]
@@ -62,6 +64,7 @@ struct RoomState {
     selected_game_id: String,
     active_rules: BTreeMap<String, RuleValue>,
     active_preset_id: Option<String>,
+    active_packs: BTreeMap<String, String>,
     participants: Vec<Participant>,
     connections: HashMap<u64, ConnectionEntry>,
     next_conn_id: u64,
@@ -96,6 +99,7 @@ struct RoomControllerInner {
     bot_notify: Arc<Notify>,
     registry: GameRegistry,
     catalog: Vec<GameDescriptor>,
+    packs: PackStore,
     host_urls: Vec<String>,
     mdns_url: Option<String>,
     primary_join_url: String,
@@ -112,6 +116,7 @@ pub struct RoomInit {
     pub qr_svg: String,
     pub registry: GameRegistry,
     pub presets: PresetStore,
+    pub packs: PackStore,
     pub bot_delay_ms: u64,
 }
 
@@ -131,17 +136,17 @@ impl RoomController {
             .expect("default game exists");
         let descriptor = default_game.descriptor();
         let active_rules = descriptor.default_rules.clone();
-        let active_preset_id = matching_preset_id(
-            &selected_game_id,
-            &active_rules,
-            &init.presets.all_presets(&catalog),
-        );
+        let mut combined_presets = init.presets.all_presets(&catalog);
+        combined_presets.extend(init.packs.bundled_presets());
+        let active_preset_id =
+            matching_preset_id(&selected_game_id, &active_rules, &combined_presets);
 
         let room_state = RoomState {
             status: RoomStatus::Lobby,
             selected_game_id,
             active_rules,
             active_preset_id,
+            active_packs: BTreeMap::new(),
             participants: Vec::new(),
             connections: HashMap::new(),
             next_conn_id: 1,
@@ -152,6 +157,7 @@ impl RoomController {
             presets: init.presets,
         };
 
+        let initial_packs = init.packs.list_summaries();
         let initial_tv = TvSnapshot {
             host_urls: init.host_urls.clone(),
             mdns_url: init.mdns_url.clone(),
@@ -159,8 +165,11 @@ impl RoomController {
             qr_svg: init.qr_svg.clone(),
             room: build_room_snapshot(&init.room_code, &room_state),
             game_catalog: catalog.clone(),
-            presets: room_state.presets.all_presets(&catalog),
+            presets: combined_presets,
+            visual_packs: initial_packs,
+            active_pack: None,
             active_game_view: None,
+            table_scene: None,
             recent_events: Vec::new(),
         };
 
@@ -175,6 +184,7 @@ impl RoomController {
                 bot_notify: Arc::new(Notify::new()),
                 registry: init.registry,
                 catalog,
+                packs: init.packs,
                 host_urls: init.host_urls,
                 mdns_url: init.mdns_url,
                 primary_join_url: init.primary_join_url,
@@ -209,7 +219,91 @@ impl RoomController {
 
     pub fn all_presets(&self) -> Vec<RulePreset> {
         let state = self.lock_state();
-        state.presets.all_presets(&self.inner.catalog)
+        self.combined_presets(&state)
+    }
+
+    pub fn list_visual_packs(&self) -> Vec<VisualPackSummary> {
+        self.inner.packs.list_summaries()
+    }
+
+    pub fn read_pack_asset(&self, pack_id: &str, rel_path: &str) -> Option<(Vec<u8>, &'static str)> {
+        self.inner.packs.read_asset(pack_id, rel_path)
+    }
+
+    pub fn is_host_session_token(&self, token: &str) -> bool {
+        if token.trim().is_empty() {
+            return false;
+        }
+        let state = self.lock_state();
+        state.participants.iter().any(|p| {
+            !p.is_bot
+                && p.is_host
+                && p.session_token
+                    .as_ref()
+                    .is_some_and(|t| t.as_str() == token)
+        })
+    }
+
+    pub fn import_visual_pack_zip(&self, zip_bytes: &[u8]) -> Result<VisualPackSummary, PackError> {
+        let summary = self.inner.packs.import_zip(zip_bytes, &self.inner.catalog)?;
+        let mut state = self.lock_state();
+        self.emit_public_event(
+            &mut state,
+            format!("Imported visual pack \"{}\".", summary.name),
+            SfxCue::Join,
+        );
+        self.broadcast_room_updated(&state);
+        Ok(summary)
+    }
+
+    pub fn reload_visual_packs_http(&self) -> Result<Vec<VisualPackSummary>, PackError> {
+        let summaries = self.inner.packs.reload(&self.inner.catalog)?;
+        let mut state = self.lock_state();
+        state
+            .active_packs
+            .retain(|_, pid| summaries.iter().any(|p| p.id == *pid));
+        self.broadcast_room_updated(&state);
+        Ok(summaries)
+    }
+
+    pub fn delete_visual_pack_http(&self, pack_id: &str) -> Result<(), PackError> {
+        self.inner.packs.delete_pack(pack_id)?;
+        let mut state = self.lock_state();
+        state.active_packs.retain(|_, pid| pid != pack_id);
+        self.emit_public_event(
+            &mut state,
+            format!("Removed visual pack '{pack_id}'."),
+            SfxCue::ButtonTap,
+        );
+        self.broadcast_room_updated(&state);
+        Ok(())
+    }
+
+    fn combined_presets(&self, state: &RoomState) -> Vec<RulePreset> {
+        let mut all = state.presets.all_presets(&self.inner.catalog);
+        all.extend(self.inner.packs.bundled_presets());
+        all
+    }
+
+    fn find_any_preset(&self, state: &RoomState, preset_id: &str) -> Option<RulePreset> {
+        state
+            .presets
+            .find_preset(preset_id, &self.inner.catalog)
+            .or_else(|| {
+                self.inner
+                    .packs
+                    .bundled_presets()
+                    .into_iter()
+                    .find(|p| p.id == preset_id)
+            })
+    }
+
+    fn game_seat_cap(&self, game_id: &str) -> usize {
+        self.inner
+            .registry
+            .get(game_id)
+            .map(|g| g.descriptor().max_players.min(MAX_ROOM_SEATS))
+            .unwrap_or(MAX_ROOM_SEATS)
     }
 
     pub fn create_preset_http(
@@ -343,6 +437,12 @@ impl RoomController {
                 ClientMsg::SelectGame { game_id } => self
                     .require_host(&state, conn_id)
                     .and_then(|_| self.apply_select_game(&mut state, &game_id)),
+                ClientMsg::SelectVisualPack { game_id, pack_id } => self
+                    .require_host(&state, conn_id)
+                    .and_then(|_| self.apply_select_visual_pack(&mut state, &game_id, pack_id)),
+                ClientMsg::ReloadVisualPacks => self
+                    .require_host(&state, conn_id)
+                    .and_then(|_| self.apply_reload_visual_packs(&mut state)),
                 ClientMsg::UpdateRules { rules } => self
                     .require_host(&state, conn_id)
                     .and_then(|_| self.apply_update_rules(&mut state, rules)),
@@ -414,6 +514,10 @@ impl RoomController {
                 HostCommand::AddBot { name } => self.apply_add_bot(&mut state, name),
                 HostCommand::RemoveBot { bot_id } => self.apply_remove_bot(&mut state, &bot_id),
                 HostCommand::SelectGame { game_id } => self.apply_select_game(&mut state, &game_id),
+                HostCommand::SelectVisualPack { game_id, pack_id } => {
+                    self.apply_select_visual_pack(&mut state, &game_id, pack_id)
+                }
+                HostCommand::ReloadVisualPacks => self.apply_reload_visual_packs(&mut state),
                 HostCommand::UpdateRules { rules } => self.apply_update_rules(&mut state, rules),
                 HostCommand::ApplyPreset { preset_id } => self.apply_preset(&mut state, &preset_id),
                 HostCommand::SavePreset { name, description } => {
@@ -631,12 +735,7 @@ impl RoomController {
 
         // Fresh participant join.
         let clean_name = sanitize_name(&name, "Player");
-        let max_players = self
-            .inner
-            .registry
-            .get(&state.selected_game_id)
-            .map(|g| g.descriptor().max_players)
-            .unwrap_or(4);
+        let max_players = self.game_seat_cap(&state.selected_game_id);
         let current_players = state
             .participants
             .iter()
@@ -834,12 +933,7 @@ impl RoomController {
         if state.status != RoomStatus::Lobby {
             return Err("bots can only be added in the lobby".to_owned());
         }
-        let max_players = self
-            .inner
-            .registry
-            .get(&state.selected_game_id)
-            .map(|g| g.descriptor().max_players)
-            .unwrap_or(4);
+        let max_players = self.game_seat_cap(&state.selected_game_id);
         let player_count = state
             .participants
             .iter()
@@ -956,7 +1050,79 @@ impl RoomController {
             return Err(format!("unknown game '{game_id}'"));
         };
         let descriptor = game.descriptor();
-        let all_presets = state.presets.all_presets(&self.inner.catalog);
+        let target_max = descriptor.max_players.min(MAX_ROOM_SEATS);
+
+        // Trim excess bots first when switching to a smaller-cap game.
+        while state
+            .participants
+            .iter()
+            .filter(|p| p.role == PlayerRole::Player)
+            .count()
+            > target_max
+        {
+            if let Some(bot_pos) = state
+                .participants
+                .iter()
+                .rposition(|p| p.is_bot && p.role == PlayerRole::Player)
+            {
+                let removed = state.participants.remove(bot_pos);
+                self.emit_public_event_no_tv(
+                    state,
+                    format!(
+                        "{} (Bot) stepped out for {target_max}-player limit.",
+                        removed.name
+                    ),
+                    SfxCue::ButtonTap,
+                );
+            } else {
+                break;
+            }
+        }
+
+        // Demote excess human players (preferring non-host from the back) to Spectator.
+        while state
+            .participants
+            .iter()
+            .filter(|p| p.role == PlayerRole::Player)
+            .count()
+            > target_max
+        {
+            let demote_pos = state
+                .participants
+                .iter()
+                .rposition(|p| !p.is_bot && !p.is_host && p.role == PlayerRole::Player)
+                .or_else(|| {
+                    state
+                        .participants
+                        .iter()
+                        .rposition(|p| !p.is_bot && p.role == PlayerRole::Player)
+                });
+            let Some(pos) = demote_pos else {
+                break;
+            };
+            state.participants[pos].role = PlayerRole::Spectator;
+            let name = state.participants[pos].name.clone();
+            self.emit_public_event_no_tv(
+                state,
+                format!("{name} moved to Spectator ({target_max}-player limit)."),
+                SfxCue::ButtonTap,
+            );
+        }
+
+        // Promote waiting Spectators if switching to a larger-cap game.
+        let mut player_count = state
+            .participants
+            .iter()
+            .filter(|p| p.role == PlayerRole::Player)
+            .count();
+        for p in &mut state.participants {
+            if p.role == PlayerRole::Spectator && player_count < target_max {
+                p.role = PlayerRole::Player;
+                player_count += 1;
+            }
+        }
+
+        let all_presets = self.combined_presets(state);
         state.selected_game_id = descriptor.id.clone();
         state.active_rules = descriptor.default_rules.clone();
         state.active_preset_id =
@@ -965,6 +1131,66 @@ impl RoomController {
         self.emit_public_event(
             state,
             format!("Selected {}.", descriptor.name),
+            SfxCue::ButtonTap,
+        );
+        self.broadcast_room_updated(state);
+        Ok(())
+    }
+
+    fn apply_select_visual_pack(
+        &self,
+        state: &mut RoomState,
+        game_id: &str,
+        pack_id: Option<String>,
+    ) -> Result<(), String> {
+        if self.inner.registry.get(game_id).is_none() {
+            return Err(format!("unknown game '{game_id}'"));
+        }
+        match pack_id.filter(|s| !s.trim().is_empty()) {
+            None => {
+                state.active_packs.remove(game_id);
+                self.emit_public_event(
+                    state,
+                    format!("Reset {game_id} theme to default studio pack."),
+                    SfxCue::ButtonTap,
+                );
+            }
+            Some(pid) => {
+                let Some(pack) = self.inner.packs.get_summary(&pid) else {
+                    return Err(format!("visual pack '{pid}' not found"));
+                };
+                if let Some(target) = &pack.game_id
+                    && target != game_id
+                {
+                    return Err(format!(
+                        "visual pack '{}' targets '{target}', not '{game_id}'",
+                        pack.name
+                    ));
+                }
+                state.active_packs.insert(game_id.to_owned(), pid);
+                self.emit_public_event(
+                    state,
+                    format!("Applied visual pack \"{}\" to {game_id}.", pack.name),
+                    SfxCue::ButtonTap,
+                );
+            }
+        }
+        self.broadcast_room_updated(state);
+        Ok(())
+    }
+
+    fn apply_reload_visual_packs(&self, state: &mut RoomState) -> Result<(), String> {
+        let summaries = self
+            .inner
+            .packs
+            .reload(&self.inner.catalog)
+            .map_err(|e| e.to_string())?;
+        state
+            .active_packs
+            .retain(|_, pid| summaries.iter().any(|p| p.id == *pid));
+        self.emit_public_event(
+            state,
+            format!("Reloaded {} visual pack(s).", summaries.len()),
             SfxCue::ButtonTap,
         );
         self.broadcast_room_updated(state);
@@ -986,7 +1212,7 @@ impl RoomController {
             .ok_or_else(|| "selected game not found".to_owned())?;
         game.validate_rules(&rules)?;
 
-        let all_presets = state.presets.all_presets(&self.inner.catalog);
+        let all_presets = self.combined_presets(state);
         state.active_preset_id = matching_preset_id(&state.selected_game_id, &rules, &all_presets);
         state.active_rules = rules;
         self.broadcast_room_updated(state);
@@ -997,9 +1223,8 @@ impl RoomController {
         if state.status != RoomStatus::Lobby {
             return Err("presets can only be applied in the lobby".to_owned());
         }
-        let preset = state
-            .presets
-            .find_preset(preset_id, &self.inner.catalog)
+        let preset = self
+            .find_any_preset(state, preset_id)
             .ok_or_else(|| format!("preset '{preset_id}' not found"))?;
         if preset.game_id != state.selected_game_id {
             return Err(format!(
@@ -1074,6 +1299,7 @@ impl RoomController {
             .get(&state.selected_game_id)
             .ok_or_else(|| "selected game not found".to_owned())?;
         let descriptor = game.descriptor();
+        let max_players = descriptor.max_players.min(MAX_ROOM_SEATS);
         let players: Vec<PlayerInfo> = state
             .participants
             .iter()
@@ -1081,12 +1307,12 @@ impl RoomController {
             .map(Participant::to_info)
             .collect();
 
-        if players.len() < descriptor.min_players || players.len() > descriptor.max_players {
+        if players.len() < descriptor.min_players || players.len() > max_players {
             return Err(format!(
                 "{} requires {}..={} players, currently {}",
                 descriptor.name,
                 descriptor.min_players,
-                descriptor.max_players,
+                max_players,
                 players.len()
             ));
         }
@@ -1100,7 +1326,7 @@ impl RoomController {
         self.broadcast_game_states(state);
         self.emit_public_event(
             state,
-            format!("{} started! Peek at 2 of your cards.", descriptor.name),
+            format!("{} started! Good luck!", descriptor.name),
             SfxCue::CardDeal,
         );
         self.publish_tv_snapshot(state);
@@ -1128,12 +1354,7 @@ impl RoomController {
         state.active_game = None;
         state.status = RoomStatus::Lobby;
 
-        let max_players = self
-            .inner
-            .registry
-            .get(&state.selected_game_id)
-            .map(|g| g.descriptor().max_players)
-            .unwrap_or(4);
+        let max_players = self.game_seat_cap(&state.selected_game_id);
         let mut player_count = state
             .participants
             .iter()
@@ -1201,9 +1422,9 @@ impl RoomController {
             state,
             conn_id,
             ServerMsg::PrivateReveal {
-                card_value: reveal.card_value,
-                owner_id: reveal.owner_id,
-                slot_index: reveal.slot_index,
+                title: reveal.title,
+                subtitle: reveal.subtitle,
+                cards: reveal.cards,
                 reason: reveal.reason,
             },
         );
@@ -1248,7 +1469,8 @@ impl RoomController {
     fn broadcast_room_updated_no_tv(&self, state: &RoomState) {
         let msg = ServerMsg::RoomUpdated {
             room: build_room_snapshot(&self.inner.room_code, state),
-            presets: state.presets.all_presets(&self.inner.catalog),
+            presets: self.combined_presets(state),
+            visual_packs: self.inner.packs.list_summaries(),
         };
         for conn in state.connections.values() {
             if !matches!(conn.role, ConnRole::Unjoined) {
@@ -1294,6 +1516,11 @@ impl RoomController {
     }
 
     fn publish_tv_snapshot(&self, state: &RoomState) {
+        let visual_packs = self.inner.packs.list_summaries();
+        let active_pack = state
+            .active_packs
+            .get(&state.selected_game_id)
+            .and_then(|pid| visual_packs.iter().find(|p| &p.id == pid).cloned());
         let snapshot = TvSnapshot {
             host_urls: self.inner.host_urls.clone(),
             mdns_url: self.inner.mdns_url.clone(),
@@ -1301,8 +1528,11 @@ impl RoomController {
             qr_svg: self.inner.qr_svg.clone(),
             room: build_room_snapshot(&self.inner.room_code, state),
             game_catalog: self.inner.catalog.clone(),
-            presets: state.presets.all_presets(&self.inner.catalog),
+            presets: self.combined_presets(state),
+            visual_packs,
+            active_pack,
             active_game_view: state.active_game.as_ref().map(|g| g.project_for_tv_json()),
+            table_scene: state.active_game.as_ref().map(|g| g.project_table_scene()),
             recent_events: state.recent_events.iter().cloned().collect(),
         };
         self.inner.tv_tx.send_replace(snapshot);
@@ -1324,7 +1554,8 @@ impl RoomController {
             qr_svg: self.inner.qr_svg.clone(),
             room: build_room_snapshot(&self.inner.room_code, state),
             game_catalog: self.inner.catalog.clone(),
-            presets: state.presets.all_presets(&self.inner.catalog),
+            presets: self.combined_presets(state),
+            visual_packs: self.inner.packs.list_summaries(),
         }
     }
 
@@ -1381,6 +1612,8 @@ fn build_room_snapshot(room_code: &RoomCode, state: &RoomState) -> RoomSnapshot 
         selected_game_id: state.selected_game_id.clone(),
         active_rules: state.active_rules.clone(),
         active_preset_id: state.active_preset_id.clone(),
+        active_packs: state.active_packs.clone(),
+        max_seats: MAX_ROOM_SEATS,
         players,
         spectators,
     }

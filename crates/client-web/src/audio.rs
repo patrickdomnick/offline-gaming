@@ -222,5 +222,55 @@ pub fn play_sfx(cue: SfxCue, muted: bool) {
                 OscillatorType::Triangle,
             );
         }
+        SfxCue::UnoCalled => {
+            play_tone(ctx, 587.33, 880.0, 0.0, 0.12, 0.10, OscillatorType::Triangle);
+            play_tone(ctx, 880.0, 1174.66, 0.11, 0.24, 0.10, OscillatorType::Sine);
+        }
+        SfxCue::SkipReverse => {
+            play_tone(ctx, 520.0, 260.0, 0.0, 0.10, 0.08, OscillatorType::Triangle);
+            play_tone(ctx, 260.0, 520.0, 0.09, 0.10, 0.08, OscillatorType::Triangle);
+        }
+        SfxCue::DrawPenalty => {
+            play_tone(ctx, 240.0, 140.0, 0.0, 0.16, 0.09, OscillatorType::Sawtooth);
+        }
+        SfxCue::Bust => {
+            play_tone(ctx, 300.0, 90.0, 0.0, 0.30, 0.10, OscillatorType::Sawtooth);
+            play_tone(ctx, 180.0, 65.0, 0.12, 0.28, 0.09, OscillatorType::Square);
+        }
+        SfxCue::FlipSeven => {
+            for (idx, freq) in [523.25_f32, 659.25, 783.99, 1046.5, 1318.5].iter().enumerate() {
+                play_tone(
+                    ctx,
+                    *freq,
+                    *freq,
+                    (idx as f64) * 0.075,
+                    0.18,
+                    0.09,
+                    OscillatorType::Triangle,
+                );
+            }
+        }
+        SfxCue::NopeInterrupt => {
+            play_tone(ctx, 480.0, 220.0, 0.0, 0.11, 0.10, OscillatorType::Square);
+            play_tone(ctx, 220.0, 160.0, 0.10, 0.14, 0.09, OscillatorType::Square);
+        }
+        SfxCue::Explosion => {
+            play_tone(ctx, 160.0, 38.0, 0.0, 0.55, 0.14, OscillatorType::Sawtooth);
+            play_tone(ctx, 95.0, 32.0, 0.06, 0.50, 0.12, OscillatorType::Square);
+        }
+        SfxCue::Defuse => {
+            play_tone(ctx, 440.0, 880.0, 0.0, 0.18, 0.08, OscillatorType::Sine);
+            play_tone(ctx, 659.25, 987.77, 0.14, 0.24, 0.08, OscillatorType::Triangle);
+        }
+        SfxCue::TrickWon => {
+            play_tone(ctx, 493.88, 739.99, 0.0, 0.14, 0.08, OscillatorType::Triangle);
+        }
+        SfxCue::ColumnClear => {
+            play_tone(ctx, 523.25, 1046.5, 0.0, 0.18, 0.09, OscillatorType::Triangle);
+            play_tone(ctx, 783.99, 1567.98, 0.10, 0.22, 0.08, OscillatorType::Sine);
+        }
+        SfxCue::BidLocked => {
+            play_tone(ctx, 600.0, 600.0, 0.0, 0.08, 0.06, OscillatorType::Sine);
+        }
     });
 }

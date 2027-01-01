@@ -24,6 +24,10 @@ struct Cli {
     #[arg(long)]
     data_dir: Option<PathBuf>,
 
+    /// Optional directory containing zero-code Visual Packs (defaults to <data_dir>/packs).
+    #[arg(long)]
+    packs_dir: Option<PathBuf>,
+
     /// Optional override directory serving built WASM web assets.
     #[arg(long)]
     web_dir: Option<PathBuf>,
@@ -63,6 +67,7 @@ fn main() -> ExitCode {
         port: cli.port,
         room_code: cli.room_code,
         data_dir: cli.data_dir,
+        packs_dir: cli.packs_dir,
         web_dir: cli.web_dir,
         enable_mdns: !cli.no_mdns,
         mdns_hostname: cli.mdns_hostname,

@@ -1,14 +1,17 @@
-//! Embedded local-network HTTP, WebSocket, mDNS, QR, preset persistence, and
-//! authoritative game-room server shared by `host-headless` and `host-tv`.
+//! Embedded local-network HTTP, WebSocket, mDNS, QR, preset persistence,
+//! sandboxed Visual Pack loading, and authoritative game-room server shared
+//! by `host-headless` and `host-tv`.
 
 pub mod http;
 pub mod lan;
 pub mod mdns;
+pub mod packs;
 pub mod presets;
 pub mod registry;
 pub mod room;
 
 pub use lan::render_terminal_qr;
+pub use packs::{PackError, PackStore};
 pub use registry::{DynGame, DynGameState, GameRegistry};
 
 use mdns::MdnsHandle;
@@ -30,6 +33,7 @@ pub struct ServerConfig {
     pub port: u16,
     pub room_code: Option<String>,
     pub data_dir: Option<PathBuf>,
+    pub packs_dir: Option<PathBuf>,
     pub web_dir: Option<PathBuf>,
     pub enable_mdns: bool,
     pub mdns_hostname: String,
@@ -43,6 +47,7 @@ impl Default for ServerConfig {
             port: 8080,
             room_code: None,
             data_dir: None,
+            packs_dir: None,
             web_dir: None,
             enable_mdns: true,
             mdns_hostname: "play".to_owned(),
@@ -80,6 +85,7 @@ pub struct ServerHandle {
     pub tv_rx: watch::Receiver<TvSnapshot>,
     pub sfx_rx: broadcast::Receiver<SfxCue>,
     pub host_cmd_tx: mpsc::UnboundedSender<HostCommand>,
+    pub packs: PackStore,
     shutdown_tx: watch::Sender<bool>,
     server_task: JoinHandle<()>,
     bot_task: JoinHandle<()>,
@@ -112,6 +118,7 @@ pub struct ThreadedServer {
     tv_rx: watch::Receiver<TvSnapshot>,
     sfx_rx: broadcast::Receiver<SfxCue>,
     host_cmd_tx: mpsc::UnboundedSender<HostCommand>,
+    packs: PackStore,
     shutdown_tx: Option<oneshot::Sender<()>>,
     thread: Option<ThreadJoinHandle<()>>,
 }
@@ -141,6 +148,11 @@ impl ThreadedServer {
         }
     }
 
+    /// Reads an asset file (e.g. `"cards/rank_0.png"`) directly from an installed Visual Pack.
+    pub fn read_pack_asset(&self, pack_id: &str, rel_path: &str) -> Option<Vec<u8>> {
+        self.packs.read_asset(pack_id, rel_path).map(|(b, _)| b)
+    }
+
     /// Submits a privileged [`HostCommand`] from the local TV UI into the room server.
     pub fn send_host_command(&self, cmd: HostCommand) -> Result<(), String> {
         self.host_cmd_tx
@@ -168,6 +180,17 @@ impl Drop for ThreadedServer {
             let _ = thread.join();
         }
     }
+}
+
+fn resolve_packs_dir(config: &ServerConfig) -> Option<PathBuf> {
+    if let Some(dir) = &config.packs_dir {
+        return Some(dir.clone());
+    }
+    if let Some(data_dir) = &config.data_dir {
+        return Some(data_dir.join("packs"));
+    }
+    directories::ProjectDirs::from("dev", "offlinegaming", "offline-gaming")
+        .map(|dirs| dirs.config_dir().join("packs"))
 }
 
 /// Starts the embedded HTTP/WS server on the current Tokio runtime.
@@ -200,6 +223,9 @@ pub async fn start_server(config: ServerConfig) -> Result<ServerHandle, ServerEr
 
     let qr_svg = lan::render_qr_svg(&primary_join_url);
     let registry = GameRegistry::default_catalog();
+    let catalog = registry.descriptors();
+    let packs_dir = resolve_packs_dir(&config);
+    let packs = PackStore::load(packs_dir, &catalog);
     let presets = PresetStore::load(config.data_dir);
 
     let (room, tv_rx, sfx_rx) = RoomController::new(RoomInit {
@@ -210,6 +236,7 @@ pub async fn start_server(config: ServerConfig) -> Result<ServerHandle, ServerEr
         qr_svg: qr_svg.clone(),
         registry,
         presets,
+        packs: packs.clone(),
         bot_delay_ms: config.bot_delay_ms,
     });
 
@@ -265,6 +292,7 @@ pub async fn start_server(config: ServerConfig) -> Result<ServerHandle, ServerEr
         tv_rx,
         sfx_rx,
         host_cmd_tx,
+        packs,
         shutdown_tx,
         server_task,
         bot_task,
@@ -311,6 +339,7 @@ pub fn spawn_server_thread(config: ServerConfig) -> Result<ThreadedServer, Serve
                     tv_rx: handle.tv_rx.clone(),
                     sfx_rx: handle.sfx_rx.resubscribe(),
                     host_cmd_tx: handle.host_cmd_tx.clone(),
+                    packs: handle.packs.clone(),
                 };
 
                 if ready_tx.send(Ok(init_msg)).is_err() {
@@ -335,6 +364,7 @@ pub fn spawn_server_thread(config: ServerConfig) -> Result<ThreadedServer, Serve
         tv_rx: startup.tv_rx,
         sfx_rx: startup.sfx_rx,
         host_cmd_tx: startup.host_cmd_tx,
+        packs: startup.packs,
         shutdown_tx: Some(shutdown_tx),
         thread: Some(thread),
     })
@@ -349,4 +379,5 @@ struct ThreadedStartup {
     tv_rx: watch::Receiver<TvSnapshot>,
     sfx_rx: broadcast::Receiver<SfxCue>,
     host_cmd_tx: mpsc::UnboundedSender<HostCommand>,
+    packs: PackStore,
 }
