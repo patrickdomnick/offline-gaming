@@ -1,0 +1,107 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/platform-core",
+    "crates/game-cabo",
+    "crates/server",
+    "crates/host-headless",
+    "crates/client-web",
+    "crates/host-tv",
+]
+# Fast default loop excludes heavy Bevy TV host and WASM client unless requested.
+default-members = [
+    "crates/platform-core",
+    "crates/game-cabo",
+    "crates/server",
+    "crates/host-headless",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/patrickdomnick/offline-gaming"
+authors = ["Patrick Domnick"]
+
+[workspace.dependencies]
+platform-core = { path = "crates/platform-core" }
+game-cabo = { path = "crates/game-cabo" }
+offline-gaming-server = { path = "crates/server" }
+
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+uuid = { version = "1.18", features = ["v4", "serde"] }
+rand = "0.8"
+rand_chacha = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1.48", features = ["full"] }
+axum = { version = "0.8.9", features = ["ws", "json"] }
+tower-http = { version = "0.7.1", features = ["cors", "trace", "compression-gzip"] }
+futures-util = "0.3"
+mdns-sd = "0.23.1"
+local-ip-address = "0.6.15"
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
+rust-embed = "8.14.0"
+mime_guess = "2.0"
+clap = { version = "4.5", features = ["derive"] }
+directories = "6.0"
+tokio-tungstenite = "0.30.0"
+
+# WASM client (exact wasm-bindgen pin to match prebuilt wasm-bindgen-cli 0.2.132)
+leptos = { version = "0.8.24", features = ["csr"] }
+wasm-bindgen = "=0.2.132"
+wasm-bindgen-futures = "0.4.82"
+gloo-net = "0.8.0"
+gloo-storage = "0.4.1"
+gloo-timers = "0.4.1"
+js-sys = "0.3"
+web-sys = { version = "0.3.109", features = [
+    "Window",
+    "Document",
+    "Location",
+    "History",
+    "Navigator",
+    "HtmlElement",
+    "HtmlInputElement",
+    "HtmlButtonElement",
+    "HtmlSelectElement",
+    "Element",
+    "Event",
+    "MouseEvent",
+    "PointerEvent",
+    "KeyboardEvent",
+    "AudioContext",
+    "AudioDestinationNode",
+    "AudioParam",
+    "OscillatorNode",
+    "OscillatorType",
+    "GainNode",
+    "CloseEvent",
+    "MessageEvent",
+    "ErrorEvent",
+    "WebSocket",
+    "BinaryType",
+    "Storage",
+    "console",
+] }
+getrandom = { version = "0.2", features = ["js"] }
+console_error_panic_hook = "0.1"
+
+# Desktop 3D TV Host
+bevy = { version = "0.20.1", default-features = false }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

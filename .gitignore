@@ -1,0 +1,30 @@
+# Rust build artifacts
+/target
+Cargo.lock.bak
+
+# Built web client (keep minimal fallback index.html only)
+/crates/server/web-dist/pkg
+/crates/server/web-dist/*.wasm
+/crates/server/web-dist/*.js
+/crates/server/web-dist/*.css
+!/crates/server/web-dist/index.html
+
+# Node / Playwright E2E
+/node_modules
+/test-results
+/playwright-report
+.env
+.env.*
+
+# Runtime local data
+/data
+presets.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+*.log

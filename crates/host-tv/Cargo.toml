@@ -1,0 +1,9 @@
+[package]
+name = "host-tv"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+offline-gaming-server.workspace = true

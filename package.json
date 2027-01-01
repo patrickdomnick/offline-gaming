@@ -1,0 +1,14 @@
+{
+  "name": "offline-gaming-tooling",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Minimal dev tooling for contract checks and headless Chromium E2E playtests",
+  "scripts": {
+    "check:contracts": "node scripts/check-contracts.mjs",
+    "test:e2e": "node tests/e2e/run-e2e.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.58.0"
+  }
+}
