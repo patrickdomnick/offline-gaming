@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Project Wiki & Offline Troubleshooting
+    url: https://github.com/patrickdomnick/offline-gaming/wiki
+    about: Setup guides, LAN Wi-Fi troubleshooting, CABO rules, graphics modes, and adding games.
+  - name: Security Policy
+    url: https://github.com/patrickdomnick/offline-gaming/security/policy
+    about: Privately report security issues or hidden-card leaks via GitHub Security Advisories.

@@ -1,0 +1,69 @@
+name: Dependabot Auto-Merge
+
+on:
+  workflow_run:
+    workflows: ["CI (Pull Request Gate)"]
+    types: [completed]
+
+permissions:
+  checks: read
+  contents: write
+  pull-requests: write
+
+jobs:
+  classify-and-merge:
+    name: Classify & Auto-Merge Dependabot PR
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Classify and auto-merge eligible Dependabot PRs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          PR_JSON="$(gh pr list \
+            --repo "$REPO" \
+            --head "$HEAD_BRANCH" \
+            --state open \
+            --json number,title,body,author,labels,headRefOid,baseRefName \
+            --jq '.[0] // empty')"
+
+          if [[ -z "$PR_JSON" ]]; then
+            echo "No open PR found for branch $HEAD_BRANCH; skipping."
+            exit 0
+          fi
+
+          PR_SHA="$(echo "$PR_JSON" | jq -r '.headRefOid')"
+          BASE_REF="$(echo "$PR_JSON" | jq -r '.baseRefName')"
+          PR_NUM="$(echo "$PR_JSON" | jq -r '.number')"
+
+          if [[ "$PR_SHA" != "$HEAD_SHA" || "$BASE_REF" != "main" ]]; then
+            echo "PR #$PR_NUM SHA/base mismatch (base=$BASE_REF); skipping."
+            exit 0
+          fi
+
+          RESULT="$(echo "$PR_JSON" | node scripts/classify-dependabot-pr.mjs)"
+          echo "Classification: $RESULT"
+          DECISION="$(echo "$RESULT" | jq -r '.decision')"
+          REASON="$(echo "$RESULT" | jq -r '.reason')"
+
+          if [[ "$DECISION" == "merge" ]]; then
+            gh pr review "$PR_NUM" --repo "$REPO" --approve --body "Auto-approved: $REASON" || true
+            gh pr merge "$PR_NUM" --repo "$REPO" --squash --auto --delete-branch
+          else
+            gh pr comment "$PR_NUM" --repo "$REPO" --body "Holding auto-merge: $REASON" || true
+          fi

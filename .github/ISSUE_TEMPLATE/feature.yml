@@ -1,0 +1,30 @@
+name: Feature Request
+description: Propose a new GameModule (e.g., UNO, Skyjo, Flip 7), house rule, or UX improvement.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - New GameModule
+        - CABO Rules / Presets
+        - TV 3D Stage & Graphics (including Solari)
+        - Phone Controller UX
+        - LAN Discovery & Connectivity
+        - Platform / Tooling / Docs
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Problem or Idea
+      description: Describe the feature and how it improves offline living-room game nights.
+    validations:
+      required: true
+  - type: textarea
+    id: offline
+    attributes:
+      label: Offline & Rule Considerations
+      description: Confirm whether this requires zero internet access and any configurable rule toggles/presets.

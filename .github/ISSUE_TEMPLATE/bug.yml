@@ -1,0 +1,55 @@
+name: Bug Report
+description: Report a crash, rule bug, LAN discovery problem, or UI glitch.
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For security vulnerabilities (like hidden-card leaks), please use **GitHub Security Advisories** instead of a public issue.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - host-tv (Bevy 3D desktop TV host)
+        - host-headless (CLI / LAN server)
+        - client-web (Phone browser Leptos WASM)
+        - game-cabo (Rules / scoring / bots)
+        - platform-core (Protocol / schemas)
+        - CI / Release / Docs
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version / Commit
+      placeholder: "e.g., v0.1.0 or commit SHA"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS, GPU & Phone Browser
+      placeholder: "e.g., Windows 11 / RTX 4070 + iPhone 15 Safari (offline hotspot)"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Start host-tv...
+        2. Join with 2 phones...
+        3. Trigger...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs Actual Behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs or Screenshots
+      render: shell

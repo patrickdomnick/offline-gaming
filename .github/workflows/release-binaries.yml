@@ -1,0 +1,192 @@
+name: Release Binaries
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional existing GitHub release tag (e.g. v0.1.0) to attach artifacts to"
+        required: false
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: release-binaries-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  WASM_BINDGEN_VERSION: "0.2.132"
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x86_64
+            archive: tar.gz
+            wbg_target: x86_64-unknown-linux-musl
+            exe_ext: ""
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+            archive: tar.gz
+            wbg_target: aarch64-apple-darwin
+            exe_ext: ""
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows-x86_64
+            archive: zip
+            wbg_target: x86_64-pc-windows-msvc
+            exe_ext: ".exe"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux audio, gamepad, X11, Wayland & Vulkan dev libraries
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libvulkan-dev
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown, ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Cache prebuilt wasm-bindgen-cli
+        id: cache-wbg
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/wasm-bindgen${{ matrix.exe_ext }}
+          key: wasm-bindgen-cli-${{ matrix.wbg_target }}-${{ env.WASM_BINDGEN_VERSION }}
+
+      - name: Install prebuilt wasm-bindgen-cli
+        if: steps.cache-wbg.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          WBG_TARGET: ${{ matrix.wbg_target }}
+          EXE_EXT: ${{ matrix.exe_ext }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cargo/bin"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          ARCHIVE="wasm-bindgen-${WASM_BINDGEN_VERSION}-${WBG_TARGET}.tar.gz"
+          curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/${ARCHIVE}" \
+            | tar -xz -C "$TMP_DIR"
+          cp "$TMP_DIR/wasm-bindgen-${WASM_BINDGEN_VERSION}-${WBG_TARGET}/wasm-bindgen${EXE_EXT}" \
+            "$HOME/.cargo/bin/wasm-bindgen${EXE_EXT}"
+          chmod +x "$HOME/.cargo/bin/wasm-bindgen${EXE_EXT}" || true
+
+      - name: Build embedded Leptos WASM web client
+        shell: bash
+        run: bash scripts/build-web.sh
+
+      - name: Build host-headless and host-tv release binaries
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          cargo build --release -p host-headless --target "$TARGET"
+          cargo build --release -p host-tv --features "desktop-audio,gamepad,solari" --target "$TARGET"
+
+      - name: Package release archives
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+          ARCHIVE: ${{ matrix.archive }}
+          EXE_EXT: ${{ matrix.exe_ext }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          VERSION="${INPUT_TAG:-$REF_NAME}"
+          VERSION="${VERSION#v}"
+          if [[ -z "$VERSION" || "$VERSION" == "main" ]]; then
+            VERSION="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' .release-please-manifest.json | head -n1)"
+          fi
+          mkdir -p dist
+
+          for BIN in host-headless host-tv; do
+            ROLE="${BIN#host-}"
+            STAGE="dist/stage-${ROLE}"
+            OUT_NAME="offline-gaming-${VERSION}-${PLATFORM}-${ROLE}"
+            rm -rf "$STAGE"
+            mkdir -p "$STAGE"
+            cp "target/${TARGET}/release/${BIN}${EXE_EXT}" "$STAGE/"
+            cp LICENSE SECURITY.md "$STAGE/"
+            if [[ -f README.md ]]; then
+              cp README.md "$STAGE/"
+            fi
+            if [[ "$ARCHIVE" == "tar.gz" ]]; then
+              tar -czf "dist/${OUT_NAME}.tar.gz" -C "$STAGE" .
+            elif command -v 7z >/dev/null 2>&1; then
+              (cd "$STAGE" && 7z a -tzip "../${OUT_NAME}.zip" . >/dev/null)
+            else
+              powershell.exe -NoProfile -Command "Compress-Archive -Path '${STAGE}/*' -DestinationPath 'dist/${OUT_NAME}.zip' -Force"
+            fi
+            rm -rf "$STAGE"
+          done
+          ls -lh dist/
+
+      - name: Upload platform release archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Checksum & Publish Release Assets
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download built release archives via gh CLI
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh run download "$RUN_ID" --repo "$REPO" --dir dist-raw
+          find dist-raw -type f \( -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} dist/ \;
+          (cd dist && sha256sum *.tar.gz *.zip | sort -k2 > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload combined checksums artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sha256sums
+          path: dist/SHA256SUMS.txt
+          retention-days: 14
+
+      - name: Attach binaries and SHA256SUMS.txt to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          files: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
