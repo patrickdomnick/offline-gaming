@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Releases and changelog entries are automated with [Release Please](https://github.com/googleapis/release-please-action).
 
+## [0.3.2](https://github.com/patrickdomnick/offline-gaming/compare/v0.3.1...v0.3.2) (2027-01-02)
+
+
+### Documentation
+
+* **wiki,readme:** add dedicated pages and screenshots for all 8 games, wiki auto-sync, and cargo-deny fix ([0009e64](https://github.com/patrickdomnick/offline-gaming/commit/0009e644e9c96c5b28f21dd0fbce2536b186481c))
+
 ## [0.3.1](https://github.com/patrickdomnick/offline-gaming/compare/v0.3.0...v0.3.1) (2027-01-02)
 
 
