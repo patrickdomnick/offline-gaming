@@ -228,6 +228,7 @@ pub struct AppState {
     pub is_tv_route: bool,
     pub connection: RwSignal<ConnectionStatus>,
     pub joined: RwSignal<bool>,
+    pub auto_resuming: RwSignal<bool>,
     pub pending_join: RwSignal<Option<JoinProfile>>,
     pub player_id: RwSignal<Option<PlayerId>>,
     pub session_token: RwSignal<Option<SessionToken>>,
@@ -283,26 +284,16 @@ impl AppState {
                 avatar_profile: PlayerAvatar::default(),
                 as_tv: true,
             })
-        } else if initial_token.is_some() {
-            let name = if initial_name.trim().is_empty() {
-                "Player".to_owned()
-            } else {
-                initial_name.clone()
-            };
-            Some(JoinProfile {
-                name,
-                avatar: initial_avatar,
-                avatar_profile: initial_profile.clone(),
-                as_tv: false,
-            })
         } else {
             None
         };
+        let auto_resuming = !is_tv_route && initial_token.is_some();
 
         Self {
             is_tv_route,
             connection: RwSignal::new(ConnectionStatus::Connecting),
             joined: RwSignal::new(false),
+            auto_resuming: RwSignal::new(auto_resuming),
             pending_join: RwSignal::new(pending_join),
             player_id: RwSignal::new(None),
             session_token: RwSignal::new(initial_token),
@@ -438,19 +429,30 @@ impl AppState {
         });
     }
 
-    pub fn send_pending_join_if_any(&self) {
-        if let Some(profile) = self.pending_join.get_untracked() {
-            let token = if profile.as_tv {
-                None
-            } else {
-                self.session_token.get_untracked()
-            };
+    pub fn send_handshake_on_connect(&self) {
+        if self.is_tv_route {
+            self.send(ClientMsg::Join {
+                name: "TV Stage".to_owned(),
+                avatar: AvatarId(0),
+                avatar_profile: Some(PlayerAvatar::default()),
+                session_token: None,
+                as_tv: true,
+            });
+        } else if self.joined.get_untracked() {
+            self.send(ClientMsg::Resume {
+                session_token: self.session_token.get_untracked(),
+            });
+        } else if let Some(profile) = self.pending_join.get_untracked() {
             self.send(ClientMsg::Join {
                 name: profile.name,
                 avatar: profile.avatar,
                 avatar_profile: Some(profile.avatar_profile),
-                session_token: token,
-                as_tv: profile.as_tv,
+                session_token: self.session_token.get_untracked(),
+                as_tv: false,
+            });
+        } else {
+            self.send(ClientMsg::Resume {
+                session_token: self.session_token.get_untracked(),
             });
         }
     }
@@ -578,6 +580,8 @@ impl AppState {
                 self.sync_room_packs(&room);
                 self.room.set(Some(room));
                 self.joined.set(true);
+                self.pending_join.set(None);
+                self.auto_resuming.set(false);
                 self.last_error.set(None);
             }
             ServerMsg::RoomUpdated {
@@ -638,16 +642,42 @@ impl AppState {
                     }
                 });
             }
+            ServerMsg::ResumeDenied => {
+                clear_stored_token();
+                self.session_token.set(None);
+                self.auto_resuming.set(false);
+                self.pending_join.set(None);
+                if self.joined.get_untracked() && !self.is_tv_route {
+                    self.joined.set(false);
+                    self.player_id.set(None);
+                    self.room.set(None);
+                    self.clear_game_views();
+                    self.flash_error(
+                        "Your previous session ended — please join the room again.".to_owned(),
+                    );
+                }
+            }
             ServerMsg::Error { message } => {
-                if !self.joined.get_untracked()
-                    && !self.is_tv_route
-                    && (message.to_lowercase().contains("session")
-                        || message.to_lowercase().contains("token")
-                        || message.to_lowercase().contains("kicked"))
+                let lower = message.to_ascii_lowercase();
+                if !self.is_tv_route
+                    && (lower.contains("removed")
+                        || lower.contains("kicked")
+                        || lower.contains("took over"))
                 {
                     clear_stored_token();
                     self.session_token.set(None);
+                    self.joined.set(false);
+                    self.player_id.set(None);
                     self.pending_join.set(None);
+                    self.auto_resuming.set(false);
+                    self.clear_game_views();
+                } else if !self.joined.get_untracked() && !self.is_tv_route {
+                    self.pending_join.set(None);
+                    self.auto_resuming.set(false);
+                    if lower.contains("session") || lower.contains("token") {
+                        clear_stored_token();
+                        self.session_token.set(None);
+                    }
                 }
                 self.play_cue(SfxCue::Penalty);
                 self.flash_error(message);

@@ -146,6 +146,12 @@ pub enum ClientMsg {
         #[serde(default)]
         as_tv: bool,
     },
+    /// Attempts to silently resume an existing seat by session token or remembered device IP.
+    /// Never creates a new player seat; replies with `Welcome` (+ `GameState`) or `ResumeDenied`.
+    Resume {
+        #[serde(default)]
+        session_token: Option<SessionToken>,
+    },
     UpdateProfile {
         name: String,
         avatar: AvatarId,
@@ -251,6 +257,9 @@ pub enum ServerMsg {
     Error {
         message: String,
     },
+    /// Sent in response to `ClientMsg::Resume` when neither the session token nor the device IP
+    /// matches an existing seat in the room.
+    ResumeDenied,
     Pong,
 }
 

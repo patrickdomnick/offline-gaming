@@ -2,7 +2,7 @@ use crate::state::{AppState, ConnectionStatus, clear_ws_sender, set_ws_sender};
 use futures_util::{SinkExt, StreamExt};
 use gloo_net::websocket::{Message, futures::WebSocket};
 use gloo_timers::callback::{Interval, Timeout};
-use leptos::prelude::Set;
+use leptos::prelude::{GetUntracked, Set};
 use platform_core::{ClientMsg, ServerMsg};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -89,7 +89,9 @@ fn connect_with_attempt(state: AppState, attempt: u32) {
                     if writer_ref.borrow().is_none() {
                         *writer_ref.borrow_mut() = opt_sink;
                     }
-                    if !send_ok {
+                    if send_ok {
+                        state.connection.set(ConnectionStatus::Connected);
+                    } else {
                         *closed_ref.borrow_mut() = true;
                         break;
                     }
@@ -110,8 +112,7 @@ fn connect_with_attempt(state: AppState, attempt: u32) {
         *cell.borrow_mut() = Some(ping_interval);
     });
 
-    state.connection.set(ConnectionStatus::Connected);
-    state.send_pending_join_if_any();
+    state.send_handshake_on_connect();
 
     let closed_for_read = Rc::clone(&closed);
     spawn_local(async move {
@@ -120,8 +121,22 @@ fn connect_with_attempt(state: AppState, attempt: u32) {
             match item {
                 Ok(Message::Text(text)) => {
                     received_any = true;
-                    if let Ok(server_msg) = serde_json::from_str::<ServerMsg>(&text) {
-                        state.handle_server_msg(server_msg);
+                    state.connection.set(ConnectionStatus::Connected);
+                    match serde_json::from_str::<ServerMsg>(&text) {
+                        Ok(server_msg) => state.handle_server_msg(server_msg),
+                        Err(err) => {
+                            web_sys::console::error_1(
+                                &format!("Failed to decode ServerMsg: {err}").into(),
+                            );
+                            if !state.joined.get_untracked() {
+                                state.auto_resuming.set(false);
+                                state.pending_join.set(None);
+                            }
+                            state.flash_error(
+                                "Client/server protocol mismatch — please refresh the page."
+                                    .to_owned(),
+                            );
+                        }
                     }
                 }
                 Ok(Message::Bytes(_)) => {}

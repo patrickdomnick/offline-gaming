@@ -208,11 +208,17 @@ async fn http_endpoints_spa_fallback_and_preset_persistence() {
     assert_eq!(info_json["room_code"], "TEST");
     assert!(info_json["qr_svg"].as_str().unwrap().contains("<svg"));
 
-    // Embedded HTML root and /tv SPA fallback
+    // Embedded HTML root and /tv SPA fallback include versioned cache-busting asset URLs.
     let root = http_request(port, "GET", "/", None).await;
     assert_eq!(root.status, 200);
     assert!(root.body.to_ascii_lowercase().contains("offline"));
     assert_eq!(root.header("cache-control"), Some("no-cache"));
+    assert!(root.body.contains("href=\"/style.css?v="));
+    assert!(root.body.contains("from \"/pkg/client_web.js?v="));
+    assert!(
+        root.body
+            .contains("module_or_path: \"/pkg/client_web_bg.wasm?v=")
+    );
 
     let tv = http_request(port, "GET", "/tv", None).await;
     assert_eq!(tv.status, 200);
@@ -1820,6 +1826,96 @@ async fn combine_players_merges_seats_and_rebinds_secondary_socket() {
 
     // Disconnecting Bob's shared socket leaves Alice's seat connected.
     bob.close(None).await.expect("close bob");
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let info_resp = http_request(port, "GET", "/api/info", None).await;
+    let info: serde_json::Value = serde_json::from_str(&info_resp.body).unwrap();
+    assert_eq!(info["room"]["players"].as_array().unwrap().len(), 1);
+    assert_eq!(info["room"]["players"][0]["connected"], true);
+
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn resume_by_token_and_denied_for_stale_token() {
+    let data = TempDir::new("offline-gaming-resume");
+    let config = ServerConfig {
+        bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        port: 0,
+        room_code: Some("RESM".into()),
+        data_dir: Some(data.path.clone()),
+        packs_dir: None,
+        web_dir: None,
+        enable_mdns: false,
+        mdns_hostname: "play".into(),
+        bot_delay_ms: 10,
+        watch_packs: false,
+    };
+
+    let server = start_server(config).await.expect("start server");
+    let port = server.bound_addr.port();
+
+    // Stale token gets ResumeDenied without creating a player.
+    let mut probe = ws_connect(port).await;
+    ws_send(
+        &mut probe,
+        &ClientMsg::Resume {
+            session_token: Some(SessionToken("stale-token-does-not-exist".into())),
+        },
+    )
+    .await;
+    assert!(matches!(
+        ws_recv(&mut probe, Duration::from_secs(2)).await,
+        ServerMsg::ResumeDenied
+    ));
+    let info_resp = http_request(port, "GET", "/api/info", None).await;
+    let info: serde_json::Value = serde_json::from_str(&info_resp.body).unwrap();
+    assert_eq!(info["room"]["players"].as_array().unwrap().len(), 0);
+    probe.close(None).await.expect("close probe");
+
+    // Alice joins, gets token, and resumes cleanly from a second socket.
+    let mut alice = ws_connect(port).await;
+    ws_send(
+        &mut alice,
+        &ClientMsg::Join {
+            name: "Alice".into(),
+            avatar: AvatarId(0),
+            avatar_profile: None,
+            session_token: None,
+            as_tv: false,
+        },
+    )
+    .await;
+    let (alice_id, alice_tok) = match ws_recv(&mut alice, Duration::from_secs(2)).await {
+        ServerMsg::Welcome {
+            player_id: Some(pid),
+            session_token: Some(tok),
+            ..
+        } => (pid, tok),
+        other => panic!("unexpected welcome: {other:?}"),
+    };
+
+    let mut tab2 = ws_connect(port).await;
+    ws_send(
+        &mut tab2,
+        &ClientMsg::Resume {
+            session_token: Some(alice_tok),
+        },
+    )
+    .await;
+    match ws_recv(&mut tab2, Duration::from_secs(2)).await {
+        ServerMsg::Welcome {
+            player_id: Some(pid),
+            room,
+            ..
+        } => {
+            assert_eq!(pid, alice_id);
+            assert_eq!(room.players.len(), 1);
+        }
+        other => panic!("unexpected resume welcome: {other:?}"),
+    }
+
+    // Closing tab1 leaves Alice connected via tab2.
+    alice.close(None).await.expect("close alice");
     tokio::time::sleep(Duration::from_millis(80)).await;
     let info_resp = http_request(port, "GET", "/api/info", None).await;
     let info: serde_json::Value = serde_json::from_str(&info_resp.body).unwrap();

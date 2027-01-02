@@ -10,6 +10,7 @@ use platform_core::{
 use rand::TryRng;
 use rand::rngs::SysRng;
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio::sync::{Notify, broadcast, mpsc, watch};
@@ -44,6 +45,7 @@ enum ConnRole {
 struct ConnectionEntry {
     tx: mpsc::UnboundedSender<ServerMsg>,
     role: ConnRole,
+    peer_ip: Option<IpAddr>,
 }
 
 struct Participant {
@@ -57,6 +59,7 @@ struct Participant {
     role: PlayerRole,
     session_token: Option<SessionToken>,
     conn_id: Option<u64>,
+    known_ips: Vec<IpAddr>,
 }
 
 impl Participant {
@@ -496,6 +499,13 @@ impl RoomController {
     }
 
     pub fn register_connection(&self) -> (u64, mpsc::UnboundedReceiver<ServerMsg>) {
+        self.register_connection_with_ip(None)
+    }
+
+    pub fn register_connection_with_ip(
+        &self,
+        peer_ip: Option<IpAddr>,
+    ) -> (u64, mpsc::UnboundedReceiver<ServerMsg>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let mut state = self.lock_state();
         let conn_id = state.next_conn_id;
@@ -505,6 +515,7 @@ impl RoomController {
             ConnectionEntry {
                 tx,
                 role: ConnRole::Unjoined,
+                peer_ip: peer_ip.map(|ip| ip.to_canonical()),
             },
         );
         (conn_id, rx)
@@ -577,6 +588,9 @@ impl RoomController {
                     session_token,
                     as_tv,
                 ),
+                ClientMsg::Resume { session_token } => {
+                    self.handle_resume(&mut state, conn_id, session_token)
+                }
                 ClientMsg::UpdateProfile {
                     name,
                     avatar,
@@ -842,6 +856,105 @@ impl RoomController {
         true
     }
 
+    fn rebind_participant_seat(
+        &self,
+        state: &mut RoomState,
+        conn_id: u64,
+        pos: usize,
+    ) -> Result<(), String> {
+        let peer_ip = state.connections.get(&conn_id).and_then(|c| c.peer_ip);
+        let was_disconnected = !state.participants[pos].connected;
+
+        let (player_id, role, player_name, token) = {
+            let p = &mut state.participants[pos];
+            remember_ip(&mut p.known_ips, peer_ip);
+            p.conn_id = Some(conn_id);
+            p.connected = true;
+            let token = p
+                .session_token
+                .get_or_insert_with(|| SessionToken(Uuid::new_v4().to_string()))
+                .clone();
+            (p.id.clone(), p.role, p.name.clone(), token)
+        };
+
+        if !state
+            .participants
+            .iter()
+            .any(|p| !p.is_bot && p.connected && p.is_host)
+        {
+            for p in &mut state.participants {
+                p.is_host = p.id == player_id;
+            }
+        }
+
+        if let Some(conn) = state.connections.get_mut(&conn_id) {
+            conn.role = ConnRole::Player(player_id.clone());
+        }
+
+        let welcome = self.build_welcome(state, Some(player_id.clone()), Some(token), false);
+        send_to_conn(state, conn_id, welcome);
+        if let Some(game) = state.active_game.as_ref() {
+            let viewer = (role == PlayerRole::Player).then_some(&player_id);
+            send_to_conn(
+                state,
+                conn_id,
+                ServerMsg::GameState {
+                    game_id: game.game_id().to_owned(),
+                    view: game.project_for_player_json(viewer),
+                    table_scene: None,
+                },
+            );
+        }
+        if was_disconnected {
+            self.emit_public_event(state, format!("{player_name} reconnected."), SfxCue::Join);
+        }
+        self.broadcast_room_updated(state);
+        Ok(())
+    }
+
+    fn handle_resume(
+        &self,
+        state: &mut RoomState,
+        conn_id: u64,
+        session_token: Option<SessionToken>,
+    ) -> Result<(), String> {
+        let Some((role, peer_ip)) = state
+            .connections
+            .get(&conn_id)
+            .map(|c| (c.role.clone(), c.peer_ip))
+        else {
+            return Ok(());
+        };
+
+        if let ConnRole::Player(existing_pid) = role {
+            if let Some(pos) = state
+                .participants
+                .iter()
+                .position(|p| !p.is_bot && p.id == existing_pid)
+            {
+                return self.rebind_participant_seat(state, conn_id, pos);
+            }
+            send_to_conn(state, conn_id, ServerMsg::ResumeDenied);
+            return Ok(());
+        }
+
+        if let Some(token) = session_token
+            && let Some(pos) = state
+                .participants
+                .iter()
+                .position(|p| !p.is_bot && p.session_token.as_ref() == Some(&token))
+        {
+            return self.rebind_participant_seat(state, conn_id, pos);
+        }
+
+        if let Some(pos) = find_participant_by_ip(&state.participants, peer_ip) {
+            return self.rebind_participant_seat(state, conn_id, pos);
+        }
+
+        send_to_conn(state, conn_id, ServerMsg::ResumeDenied);
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn handle_join(
         &self,
@@ -881,6 +994,8 @@ impl RoomController {
             return Ok(());
         }
 
+        let peer_ip = state.connections.get(&conn_id).and_then(|c| c.peer_ip);
+
         // Attempt seamless session-token reconnection (never resending past PrivateReveal).
         if let Some(token) = session_token
             && let Some(pos) = state
@@ -888,55 +1003,16 @@ impl RoomController {
                 .iter()
                 .position(|p| !p.is_bot && p.session_token.as_ref() == Some(&token))
         {
-            let old_conn_id = state.participants[pos].conn_id;
-            if let Some(old_id) = old_conn_id
-                && old_id != conn_id
-                && let Some(old_conn) = state.connections.get_mut(&old_id)
-            {
-                old_conn.role = ConnRole::Unjoined;
-            }
+            return self.rebind_participant_seat(state, conn_id, pos);
+        }
 
-            state.participants[pos].conn_id = Some(conn_id);
-            state.participants[pos].connected = true;
-            let player_id = state.participants[pos].id.clone();
-            let role = state.participants[pos].role;
-            let player_name = state.participants[pos].name.clone();
-
-            if !state
-                .participants
-                .iter()
-                .any(|p| !p.is_bot && p.connected && p.is_host)
-            {
-                for p in &mut state.participants {
-                    p.is_host = p.id == player_id;
-                }
-            }
-
-            if let Some(conn) = state.connections.get_mut(&conn_id) {
-                conn.role = ConnRole::Player(player_id.clone());
-            }
-
-            let welcome = self.build_welcome(state, Some(player_id.clone()), Some(token), false);
-            send_to_conn(state, conn_id, welcome);
-            if let Some(game) = state.active_game.as_ref() {
-                let viewer = (role == PlayerRole::Player).then_some(&player_id);
-                send_to_conn(
-                    state,
-                    conn_id,
-                    ServerMsg::GameState {
-                        game_id: game.game_id().to_owned(),
-                        view: game.project_for_player_json(viewer),
-                        table_scene: None,
-                    },
-                );
-            }
-            self.emit_public_event(state, format!("{player_name} reconnected."), SfxCue::Join);
-            self.broadcast_room_updated(state);
-            return Ok(());
+        // Remember non-loopback LAN device IP so a fresh tab/browser reconnects to its seat.
+        if let Some(pos) = find_participant_by_ip(&state.participants, peer_ip) {
+            return self.rebind_participant_seat(state, conn_id, pos);
         }
 
         // Fresh participant join.
-        let clean_name = sanitize_name(&name, "Player");
+        let clean_name = ensure_unique_name(&state.participants, &sanitize_name(&name, "Player"));
         let max_players = self.game_seat_cap(state.selected_game_id.as_deref());
         let current_players = state
             .participants
@@ -967,6 +1043,8 @@ impl RoomController {
         let sanitized_profile = avatar_profile
             .map(|p| p.sanitized(clamped_avatar))
             .unwrap_or_else(|| PlayerAvatar::from_avatar_id(clamped_avatar));
+        let mut known_ips = Vec::new();
+        remember_ip(&mut known_ips, peer_ip);
 
         state.participants.push(Participant {
             id: player_id.clone(),
@@ -979,6 +1057,7 @@ impl RoomController {
             role,
             session_token: Some(session_token.clone()),
             conn_id: Some(conn_id),
+            known_ips,
         });
 
         if let Some(conn) = state.connections.get_mut(&conn_id) {
@@ -1190,6 +1269,7 @@ impl RoomController {
             role: PlayerRole::Player,
             session_token: None,
             conn_id: None,
+            known_ips: Vec::new(),
         });
 
         self.emit_public_event(
@@ -1235,7 +1315,7 @@ impl RoomController {
             return Err("target must be a human player seat".to_owned());
         };
 
-        let old_conn_id = state.participants[pos].conn_id.take();
+        state.participants[pos].conn_id = None;
         let was_host = state.participants[pos].is_host;
         let old_name = state.participants[pos].name.clone();
         let target_id = state.participants[pos].id.clone();
@@ -1246,8 +1326,16 @@ impl RoomController {
         state.participants[pos].is_host = false;
         state.participants[pos].connected = true;
         state.participants[pos].session_token = None;
+        state.participants[pos].known_ips.clear();
 
-        if let Some(conn_id) = old_conn_id {
+        let detached_cids: Vec<u64> = state
+            .connections
+            .iter()
+            .filter_map(|(&cid, c)| {
+                matches!(&c.role, ConnRole::Player(pid) if pid == &target_id).then_some(cid)
+            })
+            .collect();
+        for conn_id in detached_cids {
             if let Some(conn) = state.connections.get_mut(&conn_id) {
                 conn.role = ConnRole::Unjoined;
             }
@@ -1366,6 +1454,9 @@ impl RoomController {
             }
             if primary.conn_id.is_none() {
                 primary.conn_id = secondary.conn_id.or_else(|| rebound_cids.first().copied());
+            }
+            for ip in secondary.known_ips {
+                remember_ip(&mut primary.known_ips, Some(ip));
             }
             if let Some(url) = transferred_photo_url {
                 primary.avatar_profile.photo_url = Some(url);
@@ -1844,19 +1935,25 @@ impl RoomController {
         else {
             return;
         };
-        let Some(conn_id) = recipient.conn_id else {
+        let cids: Vec<u64> = state
+            .connections
+            .iter()
+            .filter_map(|(&cid, c)| {
+                matches!(&c.role, ConnRole::Player(pid) if pid == &recipient.id).then_some(cid)
+            })
+            .collect();
+        if cids.is_empty() {
             return;
+        }
+        let msg = ServerMsg::PrivateReveal {
+            title: reveal.title,
+            subtitle: reveal.subtitle,
+            cards: reveal.cards,
+            reason: reveal.reason,
         };
-        send_to_conn(
-            state,
-            conn_id,
-            ServerMsg::PrivateReveal {
-                title: reveal.title,
-                subtitle: reveal.subtitle,
-                cards: reveal.cards,
-                reason: reveal.reason,
-            },
-        );
+        for conn_id in cids {
+            send_to_conn(state, conn_id, msg.clone());
+        }
     }
 
     fn emit_public_event(&self, state: &mut RoomState, summary: String, sfx: SfxCue) {
@@ -2184,4 +2281,212 @@ pub fn generate_room_code(override_code: Option<&str>) -> RoomCode {
         code.push(ALPHABET[idx] as char);
     }
     RoomCode(code)
+}
+
+fn remember_ip(known_ips: &mut Vec<IpAddr>, peer_ip: Option<IpAddr>) {
+    if let Some(ip) = peer_ip.map(|ip| ip.to_canonical())
+        && !ip.is_loopback()
+        && !known_ips.contains(&ip)
+    {
+        known_ips.push(ip);
+    }
+}
+
+fn find_participant_by_ip(participants: &[Participant], peer_ip: Option<IpAddr>) -> Option<usize> {
+    let ip = peer_ip.map(|ip| ip.to_canonical())?;
+    if ip.is_loopback() {
+        return None;
+    }
+    participants
+        .iter()
+        .position(|p| !p.is_bot && !p.connected && p.known_ips.contains(&ip))
+        .or_else(|| {
+            participants
+                .iter()
+                .position(|p| !p.is_bot && p.known_ips.contains(&ip))
+        })
+}
+
+fn ensure_unique_name(participants: &[Participant], base: &str) -> String {
+    if !participants
+        .iter()
+        .any(|p| p.name.eq_ignore_ascii_case(base))
+    {
+        return base.to_owned();
+    }
+    for n in 2..1000 {
+        let suffix = format!(" {n}");
+        let max_base = MAX_NAME_CHARS.saturating_sub(suffix.chars().count());
+        let trimmed_base: String = base.chars().take(max_base).collect();
+        let candidate = format!("{}{}", trimmed_base.trim_end(), suffix);
+        if !participants
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case(&candidate))
+        {
+            return candidate;
+        }
+    }
+    base.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+
+    fn test_room() -> RoomController {
+        let registry = GameRegistry::default_catalog();
+        let presets = PresetStore::load(None);
+        let packs = PackStore::load(None, &registry.descriptors());
+        let (room, _tv_rx, _sfx_rx) = RoomController::new(RoomInit {
+            room_code: RoomCode("TEST".to_owned()),
+            host_urls: vec!["http://192.168.1.10:8080".to_owned()],
+            mdns_url: None,
+            primary_join_url: "http://192.168.1.10:8080".to_owned(),
+            qr_svg: "<svg></svg>".to_owned(),
+            registry,
+            presets,
+            packs,
+            bot_delay_ms: 10,
+        });
+        room
+    }
+
+    #[test]
+    fn ip_remembered_reconnects_new_tab_without_token_and_prevents_duplicate_names() {
+        let room = test_room();
+        let ip_a = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 42));
+        let ip_b = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 99));
+
+        // First join from device A
+        let (c1, mut rx1) = room.register_connection_with_ip(Some(ip_a));
+        room.handle_client_msg(
+            c1,
+            ClientMsg::Join {
+                name: "Patrick".to_owned(),
+                avatar: AvatarId(0),
+                avatar_profile: None,
+                session_token: None,
+                as_tv: false,
+            },
+        );
+        let (pid1, tok1) = match rx1.try_recv().expect("welcome 1") {
+            ServerMsg::Welcome {
+                player_id: Some(pid),
+                session_token: Some(tok),
+                room,
+                ..
+            } => {
+                assert_eq!(room.players.len(), 1);
+                assert_eq!(room.players[0].name, "Patrick");
+                (pid, tok)
+            }
+            other => panic!("unexpected msg: {other:?}"),
+        };
+
+        // Second tab from same IP resumes without session token
+        let (c2, mut rx2) = room.register_connection_with_ip(Some(ip_a));
+        room.handle_client_msg(
+            c2,
+            ClientMsg::Resume {
+                session_token: None,
+            },
+        );
+        match rx2.try_recv().expect("welcome 2") {
+            ServerMsg::Welcome {
+                player_id: Some(pid),
+                session_token: Some(tok),
+                room,
+                ..
+            } => {
+                assert_eq!(pid, pid1);
+                assert_eq!(tok, tok1);
+                assert_eq!(room.players.len(), 1);
+            }
+            other => panic!("unexpected msg: {other:?}"),
+        }
+
+        // Fresh Join from same IP without token also rebinds existing seat
+        let (c3, mut rx3) = room.register_connection_with_ip(Some(ip_a));
+        room.handle_client_msg(
+            c3,
+            ClientMsg::Join {
+                name: "Patrick".to_owned(),
+                avatar: AvatarId(1),
+                avatar_profile: None,
+                session_token: None,
+                as_tv: false,
+            },
+        );
+        match rx3.try_recv().expect("welcome 3") {
+            ServerMsg::Welcome {
+                player_id: Some(pid),
+                room,
+                ..
+            } => {
+                assert_eq!(pid, pid1);
+                assert_eq!(room.players.len(), 1);
+            }
+            other => panic!("unexpected msg: {other:?}"),
+        }
+
+        // Different LAN device joining with same name gets unique suffix
+        let (c4, mut rx4) = room.register_connection_with_ip(Some(ip_b));
+        room.handle_client_msg(
+            c4,
+            ClientMsg::Join {
+                name: "Patrick".to_owned(),
+                avatar: AvatarId(2),
+                avatar_profile: None,
+                session_token: None,
+                as_tv: false,
+            },
+        );
+        match rx4.try_recv().expect("welcome 4") {
+            ServerMsg::Welcome {
+                player_id: Some(pid),
+                room,
+                ..
+            } => {
+                assert_ne!(pid, pid1);
+                assert_eq!(room.players.len(), 2);
+                assert_eq!(room.players[1].name, "Patrick 2");
+            }
+            other => panic!("unexpected msg: {other:?}"),
+        }
+
+        // Closing c1 leaves Patrick connected via c2/c3
+        room.unregister_connection(c1);
+        let info = room.info_payload();
+        let patrick = info.room.players.iter().find(|p| p.id == pid1).unwrap();
+        assert!(patrick.connected);
+    }
+
+    #[test]
+    fn loopback_ip_does_not_auto_rebind_on_resume_without_token() {
+        let room = test_room();
+        let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+        let (c1, mut rx1) = room.register_connection_with_ip(Some(loopback));
+        room.handle_client_msg(
+            c1,
+            ClientMsg::Join {
+                name: "Alice".to_owned(),
+                avatar: AvatarId(0),
+                avatar_profile: None,
+                session_token: None,
+                as_tv: false,
+            },
+        );
+        assert!(matches!(rx1.try_recv(), Ok(ServerMsg::Welcome { .. })));
+
+        let (c2, mut rx2) = room.register_connection_with_ip(Some(loopback));
+        room.handle_client_msg(
+            c2,
+            ClientMsg::Resume {
+                session_token: None,
+            },
+        );
+        assert!(matches!(rx2.try_recv(), Ok(ServerMsg::ResumeDenied)));
+    }
 }

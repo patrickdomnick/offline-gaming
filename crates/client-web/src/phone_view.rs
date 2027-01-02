@@ -154,7 +154,9 @@ pub fn PhoneView() -> impl IntoView {
 #[component]
 fn JoinScreen() -> impl IntoView {
     let state = expect_context::<AppState>();
-    let reconnecting = move || state.pending_join.get().is_some() && !state.joined.get();
+    let reconnecting = move || {
+        !state.joined.get() && (state.auto_resuming.get() || state.pending_join.get().is_some())
+    };
 
     let on_submit = move |ev: web_sys::SubmitEvent| {
         ev.prevent_default();
@@ -190,6 +192,7 @@ fn JoinScreen() -> impl IntoView {
                         on:click=move |_| {
                             clear_stored_token();
                             state.session_token.set(None);
+                            state.auto_resuming.set(false);
                             state.pending_join.set(None);
                         }
                     >"Join as someone else"</button>

@@ -328,13 +328,15 @@ fn pack_error_response(err: PackError) -> Response {
 
 async fn ws_upgrade_handler(
     ws: WebSocketUpgrade,
+    axum::extract::ConnectInfo(peer_addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_ws_socket(socket, state.room))
+    let peer_ip = peer_addr.ip().to_canonical();
+    ws.on_upgrade(move |socket| handle_ws_socket(socket, state.room, Some(peer_ip)))
 }
 
-async fn handle_ws_socket(socket: WebSocket, room: RoomController) {
-    let (conn_id, mut rx) = room.register_connection();
+async fn handle_ws_socket(socket: WebSocket, room: RoomController, peer_ip: Option<IpAddr>) {
+    let (conn_id, mut rx) = room.register_connection_with_ip(peer_ip);
     let (mut sender, mut receiver) = socket.split();
 
     let writer = tokio::spawn(async move {
@@ -400,7 +402,13 @@ async fn static_handler(State(state): State<AppState>, uri: Uri) -> Response {
     if let Some((bytes, content_type, cache_control)) =
         load_asset(state.web_dir.as_deref(), rel_path)
     {
-        return build_asset_response(bytes, content_type, cache_control);
+        let out_bytes = if rel_path == "index.html" {
+            let version_tag = format!("{}-{}", env!("CARGO_PKG_VERSION"), state.room.room_code());
+            stamp_index_html_asset_versions(bytes, &version_tag)
+        } else {
+            bytes
+        };
+        return build_asset_response(out_bytes, content_type, cache_control);
     }
 
     // SPA fallback for /tv and extensionless HTML routes.
@@ -409,7 +417,9 @@ async fn static_handler(State(state): State<AppState>, uri: Uri) -> Response {
     if is_spa_route
         && let Some((bytes, content_type, _)) = load_asset(state.web_dir.as_deref(), "index.html")
     {
-        return build_asset_response(bytes, content_type, "no-cache");
+        let version_tag = format!("{}-{}", env!("CARGO_PKG_VERSION"), state.room.room_code());
+        let out_bytes = stamp_index_html_asset_versions(bytes, &version_tag);
+        return build_asset_response(out_bytes, content_type, "no-cache");
     }
 
     StatusCode::NOT_FOUND.into_response()
@@ -496,15 +506,35 @@ fn content_type_for(path: &str) -> &'static str {
     }
 }
 
+fn stamp_index_html_asset_versions(bytes: Vec<u8>, version_tag: &str) -> Vec<u8> {
+    let Ok(html) = String::from_utf8(bytes) else {
+        return Vec::new();
+    };
+    let stamped = html
+        .replace(
+            "href=\"/style.css\"",
+            &format!("href=\"/style.css?v={version_tag}\""),
+        )
+        .replace(
+            "from \"/pkg/client_web.js\"",
+            &format!("from \"/pkg/client_web.js?v={version_tag}\""),
+        )
+        .replace(
+            "init().then(",
+            &format!(
+                "init({{ module_or_path: \"/pkg/client_web_bg.wasm?v={version_tag}\" }}).then("
+            ),
+        );
+    stamped.into_bytes()
+}
+
 fn cache_control_for(path: &str, dev_no_cache: bool) -> &'static str {
     if path == "index.html" || path.ends_with(".html") {
         "no-cache"
     } else if dev_no_cache {
         "no-store"
-    } else if path.starts_with("pkg/") || path.starts_with("assets/") {
-        "public, max-age=86400"
     } else {
-        "public, max-age=300"
+        "no-cache"
     }
 }
 

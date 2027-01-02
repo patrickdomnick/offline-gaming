@@ -265,7 +265,11 @@ pub async fn start_server(config: ServerConfig) -> Result<ServerHandle, ServerEr
     let (host_cmd_tx, mut host_cmd_rx) = mpsc::unbounded_channel::<HostCommand>();
 
     let server_task = tokio::spawn(async move {
-        let serve = axum::serve(listener, router).with_graceful_shutdown(async move {
+        let serve = axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move {
             while !*shutdown_rx.borrow() {
                 if shutdown_rx.changed().await.is_err() {
                     break;

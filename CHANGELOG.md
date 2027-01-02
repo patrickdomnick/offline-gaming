@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Releases and changelog entries are automated with [Release Please](https://github.com/googleapis/release-please-action).
 
+## [0.4.1](https://github.com/patrickdomnick/offline-gaming/compare/v0.4.0...v0.4.1) (2027-01-02)
+
+
+### Features
+
+* **room,protocol:** add IP-based LAN device seat recall on new tabs (`ConnectInfo<SocketAddr>`, `Participant.known_ips`), `ClientMsg::Resume` / `ServerMsg::ResumeDenied`
+* **room:** mirror live state and `PrivateReveal` across all active tabs bound to the same seat
+* **room:** add unique nickname disambiguation (`ensure_unique_name`) for distinct devices joining with the same name
+
+### Bug Fixes
+
+* **http:** replace 24-hour `max-age=86400` caching on unhashed web assets with `no-cache` plus `?v=<version>-<room_code>` query stamping in `index.html` and SPA fallbacks
+* **client-web:** fix stuck `"Reconnecting to your seat…"` state on stale tokens, kicks, takeovers, and errors
+* **client-web:** avoid premature `Connected` status in `ws.rs` and log/toast `ServerMsg` decode failures instead of silently dropping them
+
 ## [0.4.0](https://github.com/patrickdomnick/offline-gaming/compare/v0.3.1...v0.4.0) (2027-01-02)
 
 
