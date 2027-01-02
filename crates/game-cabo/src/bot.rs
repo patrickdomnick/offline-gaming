@@ -416,7 +416,7 @@ fn decide_playing(obs: &BotObservation, rng: &mut ChaCha8Rng) -> CaboAction {
                 CaboAction::SkipAbility
             } else {
                 let pick = rng.random_range(0..unknowns.len());
-                let (target_player, slot_index) =unknowns[pick].clone();
+                let (target_player, slot_index) = unknowns[pick].clone();
                 CaboAction::UseSpyOther {
                     target_player,
                     slot_index,
