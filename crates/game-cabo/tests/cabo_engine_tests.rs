@@ -599,10 +599,11 @@ fn abilities_peek_spy_swap_and_skip() {
         )
         .unwrap();
     assert_eq!(
-        ev[0]
-            .private_reveal
-            .as_ref()
-            .map(|r| (&r.recipient, r.cards[0].owner_id.as_ref(), r.reason)),
+        ev[0].private_reveal.as_ref().map(|r| (
+            &r.recipient,
+            r.cards[0].owner_id.as_ref(),
+            r.reason
+        )),
         Some((&pid(1), Some(&pid(0)), RevealReason::SpyOther))
     );
     assert!(!state.hands[0][2].face_up);

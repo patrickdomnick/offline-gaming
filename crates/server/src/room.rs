@@ -226,7 +226,11 @@ impl RoomController {
         self.inner.packs.list_summaries()
     }
 
-    pub fn read_pack_asset(&self, pack_id: &str, rel_path: &str) -> Option<(Vec<u8>, &'static str)> {
+    pub fn read_pack_asset(
+        &self,
+        pack_id: &str,
+        rel_path: &str,
+    ) -> Option<(Vec<u8>, &'static str)> {
         self.inner.packs.read_asset(pack_id, rel_path)
     }
 
@@ -245,7 +249,10 @@ impl RoomController {
     }
 
     pub fn import_visual_pack_zip(&self, zip_bytes: &[u8]) -> Result<VisualPackSummary, PackError> {
-        let summary = self.inner.packs.import_zip(zip_bytes, &self.inner.catalog)?;
+        let summary = self
+            .inner
+            .packs
+            .import_zip(zip_bytes, &self.inner.catalog)?;
         let mut state = self.lock_state();
         self.emit_public_event(
             &mut state,

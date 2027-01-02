@@ -1,4 +1,6 @@
-use crate::{GameDescriptor, PlayerId, PlayerInfo, RevealReason, RuleValue, SfxCue, TableSceneSpec};
+use crate::{
+    GameDescriptor, PlayerId, PlayerInfo, RevealReason, RuleValue, SfxCue, TableSceneSpec,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use thiserror::Error;

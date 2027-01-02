@@ -189,7 +189,9 @@ impl PackStore {
             )));
         }
         let Some(packs_dir) = self.read_inner().packs_dir.clone() else {
-            return Err(PackError::Io("packs directory is not configured".to_owned()));
+            return Err(PackError::Io(
+                "packs directory is not configured".to_owned(),
+            ));
         };
         std::fs::create_dir_all(&packs_dir).map_err(|e| PackError::Io(e.to_string()))?;
 
@@ -209,7 +211,9 @@ impl PackStore {
                 .map_err(|e| PackError::Invalid(format!("zip entry error: {e}")))?;
 
             if entry.is_symlink() {
-                return Err(PackError::Invalid("symlinks are forbidden in visual packs".to_owned()));
+                return Err(PackError::Invalid(
+                    "symlinks are forbidden in visual packs".to_owned(),
+                ));
             }
             if entry.is_dir() {
                 continue;
@@ -313,9 +317,7 @@ impl PackStore {
         let dest_dir = packs_dir.join(&manifest.id);
         let backup_dir = packs_dir.join(format!(".backup-{}", uuid::Uuid::new_v4().simple()));
         let had_existing = dest_dir.exists();
-        if had_existing
-            && let Err(e) = std::fs::rename(&dest_dir, &backup_dir)
-        {
+        if had_existing && let Err(e) = std::fs::rename(&dest_dir, &backup_dir) {
             let _ = std::fs::remove_dir_all(&stage_dir);
             return Err(PackError::Io(e.to_string()));
         }
@@ -333,9 +335,7 @@ impl PackStore {
 
         let loaded = load_pack_from_dir(&dest_dir, catalog)?;
         let summary = loaded.summary.clone();
-        self.write_inner()
-            .packs
-            .insert(summary.id.clone(), loaded);
+        self.write_inner().packs.insert(summary.id.clone(), loaded);
         Ok(summary)
     }
 
@@ -455,7 +455,8 @@ fn load_pack_from_dir(dir: &Path, catalog: &[GameDescriptor]) -> Result<LoadedPa
         None
     };
     let css_url = if dir.join("theme.css").is_file() {
-        let css_bytes = std::fs::read(dir.join("theme.css")).map_err(|e| PackError::Io(e.to_string()))?;
+        let css_bytes =
+            std::fs::read(dir.join("theme.css")).map_err(|e| PackError::Io(e.to_string()))?;
         validate_css(&css_bytes)?;
         Some(format!("/packs/{id}/theme.css"))
     } else {
@@ -495,7 +496,9 @@ fn load_pack_from_dir(dir: &Path, catalog: &[GameDescriptor]) -> Result<LoadedPa
             .flatten()
         {
             let path = entry.path();
-            if !path.is_file() || extension_lower(path.to_string_lossy().as_ref()).as_deref() != Some("json") {
+            if !path.is_file()
+                || extension_lower(path.to_string_lossy().as_ref()).as_deref() != Some("json")
+            {
                 continue;
             }
             let bytes = std::fs::read(&path).map_err(|e| PackError::Io(e.to_string()))?;
@@ -565,7 +568,10 @@ fn find_first_asset(
     Ok(None)
 }
 
-fn validate_manifest(manifest: &PackManifestFile, catalog: &[GameDescriptor]) -> Result<(), PackError> {
+fn validate_manifest(
+    manifest: &PackManifestFile,
+    catalog: &[GameDescriptor],
+) -> Result<(), PackError> {
     if !is_valid_pack_id(&manifest.id) {
         return Err(PackError::Invalid(format!(
             "pack id '{}' must be 2-40 lowercase alphanumeric, '-' or '_' chars",
@@ -613,7 +619,11 @@ fn validate_theme(theme: &VisualPackTheme) -> Result<(), PackError> {
     }
     if let Some(font) = &theme.font_family {
         let lower = font.to_ascii_lowercase();
-        if lower.contains("url(") || lower.contains(';') || lower.contains('{') || lower.contains('}') {
+        if lower.contains("url(")
+            || lower.contains(';')
+            || lower.contains('{')
+            || lower.contains('}')
+        {
             return Err(PackError::Invalid(
                 "theme.json font_family contains disallowed characters".to_owned(),
             ));
@@ -740,9 +750,9 @@ fn is_safe_rel_path(path: &str) -> bool {
     if path.is_empty() || path.contains('\0') || path.starts_with('/') || path.starts_with('\\') {
         return false;
     }
-    Path::new(path).components().all(|c| {
-        matches!(c, Component::Normal(_))
-    })
+    Path::new(path)
+        .components()
+        .all(|c| matches!(c, Component::Normal(_)))
 }
 
 fn extension_lower(path: &str) -> Option<String> {

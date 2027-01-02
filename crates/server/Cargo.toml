@@ -8,6 +8,13 @@ repository.workspace = true
 [dependencies]
 platform-core.workspace = true
 game-cabo.workspace = true
+game-uno.workspace = true
+game-flip7.workspace = true
+game-flip7-vengeance.workspace = true
+game-nope.workspace = true
+game-skyjo.workspace = true
+game-exploding-kittens.workspace = true
+game-wizard.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

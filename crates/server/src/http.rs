@@ -71,7 +71,10 @@ pub fn build_router(room: RoomController, web_dir: Option<PathBuf>) -> Router {
             origin.to_str().is_ok_and(is_local_lan_origin)
         }))
         .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
-        .allow_headers([header::CONTENT_TYPE, HeaderName::from_static("x-session-token")]);
+        .allow_headers([
+            header::CONTENT_TYPE,
+            HeaderName::from_static("x-session-token"),
+        ]);
 
     Router::new()
         .route("/api/health", get(health_handler))

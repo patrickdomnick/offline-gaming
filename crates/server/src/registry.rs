@@ -133,10 +133,17 @@ pub struct GameRegistry {
 }
 
 impl GameRegistry {
-    /// Creates the default platform catalog (currently CABO 2nd Edition).
+    /// Creates the default platform catalog with all 8 built-in games.
     pub fn default_catalog() -> Self {
         let mut registry = Self::default();
         registry.register(game_cabo::CaboGame);
+        registry.register(game_uno::UnoGame);
+        registry.register(game_flip7::Flip7Game);
+        registry.register(game_flip7_vengeance::Flip7VengeanceGame);
+        registry.register(game_nope::NopeGame);
+        registry.register(game_skyjo::SkyjoGame);
+        registry.register(game_exploding_kittens::ExplodingKittensGame);
+        registry.register(game_wizard::WizardGame);
         registry
     }
 
