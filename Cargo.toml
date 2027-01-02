@@ -32,7 +32,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/patrickdomnick/offline-gaming"
@@ -53,8 +53,8 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
 uuid = { version = "1.18", features = ["v4", "serde"] }
-rand = "0.8"
-rand_chacha = "0.3"
+rand = { version = "0.10", default-features = false }
+rand_chacha = "0.10"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1.48", features = [
@@ -100,6 +100,11 @@ web-sys = { version = "0.3.109", features = [
     "HtmlButtonElement",
     "HtmlSelectElement",
     "HtmlAudioElement",
+    "HtmlCanvasElement",
+    "CanvasRenderingContext2d",
+    "HtmlImageElement",
+    "Blob",
+    "Url",
     "HtmlLinkElement",
     "HtmlStyleElement",
     "CssStyleDeclaration",
@@ -128,7 +133,6 @@ web-sys = { version = "0.3.109", features = [
     "Storage",
     "console",
 ] }
-getrandom = { version = "0.2", features = ["js"] }
 console_error_panic_hook = "0.1"
 
 # Desktop 3D TV Host

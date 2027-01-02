@@ -1,15 +1,45 @@
-use crate::audio::play_sfx;
 use crate::components::{
-    AvatarChip, CardBack, CardFace, ConnectionBadge, EventTicker, MuteButton, OfflineWifiTip,
-    PrivateRevealModal, RoundSummaryCard, RuleEditor, RulesSummaryChips, ScoreboardList,
-    VisualPackManager, ability_hint, ability_name,
+    CardBack, CardFace, CharacterAvatar, CharacterCustomizer, ConnectionBadge, EventTicker,
+    GlobalSettingsModal, MuteButton, OfflineWifiTip, PrivateRevealModal, RoundSummaryCard,
+    RuleEditor, RulesSummaryChips, ScoreboardList, SettingsButton, VisualPackManager, ability_hint,
+    ability_name,
 };
 use crate::games::render_game_phone;
 use crate::packs::{apply_pack_theme, has_custom_title, localized_title};
 use crate::state::{AppState, clear_stored_token};
 use game_cabo::{CaboAction, CaboPhase, CardAbility, TurnStage, card_ability};
 use leptos::prelude::*;
-use platform_core::{AVATAR_CATALOG, AvatarId, ClientMsg, PlayerId, RoomStatus, SfxCue};
+use platform_core::{ClientMsg, PlayerId, RoomStatus, SfxCue};
+
+fn game_emblem(game_id: &str) -> &'static str {
+    match game_id {
+        "cabo" => "🂡",
+        "uno" => "🎨",
+        "flip7" => "7️⃣",
+        "flip7-vengeance" => "🔥",
+        "nope" => "🛑",
+        "skyjo" => "🌤",
+        "exploding-kittens" => "💣",
+        "wizard" => "🧙",
+        _ => "🎴",
+    }
+}
+
+fn set_document_game_theme(game_id: Option<&str>) {
+    if let Some(root) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.document_element())
+    {
+        match game_id {
+            Some(gid) => {
+                let _ = root.set_attribute("data-game-theme", gid);
+            }
+            None => {
+                let _ = root.remove_attribute("data-game-theme");
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PhoneMode {
@@ -23,8 +53,10 @@ enum PhoneMode {
 pub fn PhoneView() -> impl IntoView {
     let state = expect_context::<AppState>();
 
-    // Apply active Visual Pack theme reactively whenever selected game or installed packs change.
+    // Apply active Visual Pack theme & per-game design language reactively.
     Effect::new(move |_| {
+        let gid = state.room.get().and_then(|r| r.selected_game_id);
+        set_document_game_theme(gid.as_deref());
         let pack = state.active_pack();
         apply_pack_theme(pack.as_ref());
     });
@@ -39,7 +71,10 @@ pub fn PhoneView() -> impl IntoView {
         match room.status {
             RoomStatus::Lobby => PhoneMode::Lobby,
             RoomStatus::Playing | RoomStatus::GameOver => {
-                if room.selected_game_id == game_cabo::GAME_ID {
+                let Some(selected_id) = room.selected_game_id.as_deref() else {
+                    return PhoneMode::Lobby;
+                };
+                if selected_id == game_cabo::GAME_ID {
                     if state.cabo_player_view.get().is_some() {
                         PhoneMode::Table
                     } else {
@@ -48,7 +83,7 @@ pub fn PhoneView() -> impl IntoView {
                 } else if state
                     .active_game_state
                     .get()
-                    .is_some_and(|(gid, _)| gid == room.selected_game_id)
+                    .is_some_and(|(gid, _)| gid == selected_id)
                 {
                     PhoneMode::Table
                 } else {
@@ -59,7 +94,7 @@ pub fn PhoneView() -> impl IntoView {
     });
 
     view! {
-        <div class="phone-shell">
+        <div class=move || if state.reduced_motion.get() { "phone-shell reduced-motion" } else { "phone-shell" }>
             {move || state.last_error.get().map(|err| view! {
                 <div class="error-toast" role="alert" data-testid="error-toast">
                     <span>{err}</span>
@@ -80,8 +115,8 @@ pub fn PhoneView() -> impl IntoView {
                         let selected_id = state
                             .room
                             .get()
-                            .map(|r| r.selected_game_id)
-                            .unwrap_or_else(|| game_cabo::GAME_ID.to_owned());
+                            .and_then(|r| r.selected_game_id)
+                            .unwrap_or_default();
                         if selected_id == game_cabo::GAME_ID {
                             view! { <CaboTableView /> }.into_any()
                         } else if let Some((gid, view_json)) = state.active_game_state.get()
@@ -111,6 +146,7 @@ pub fn PhoneView() -> impl IntoView {
             {move || state.private_reveal.get().map(|reveal| view! {
                 <PrivateRevealModal reveal=reveal />
             })}
+            <GlobalSettingsModal />
         </div>
     }
 }
@@ -132,7 +168,10 @@ fn JoinScreen() -> impl IntoView {
         <section class="join-screen">
             <div class="top-utility-bar">
                 <ConnectionBadge />
-                <MuteButton />
+                <div class="header-actions">
+                    <SettingsButton />
+                    <MuteButton />
+                </div>
             </div>
 
             <div class="studio-hero">
@@ -171,31 +210,8 @@ fn JoinScreen() -> impl IntoView {
                     on:input=move |ev| state.draft_name.set(event_target_value(&ev))
                 />
 
-                <div class="field-label">"Pick Your Studio Avatar"</div>
-                <div class="avatar-picker-grid">
-                    {AVATAR_CATALOG.iter().map(|spec| {
-                        let id = AvatarId(spec.id);
-                        let is_selected = move || state.draft_avatar.get().0 % 8 == spec.id;
-                        let test_id = format!("avatar-option-{}", spec.id);
-                        let btn_style = format!("--av-color: {};", spec.color_hex);
-                        view! {
-                            <button
-                                type="button"
-                                class=move || if is_selected() { "avatar-pick-btn selected" } else { "avatar-pick-btn" }
-                                style=btn_style
-                                data-testid=test_id
-                                aria-pressed=move || if is_selected() { "true" } else { "false" }
-                                on:click=move |_| {
-                                    state.draft_avatar.set(id);
-                                    play_sfx(SfxCue::ButtonTap, state.muted.get_untracked());
-                                }
-                            >
-                                <AvatarChip avatar=id size_class="avatar-md" />
-                                <span class="avatar-pick-label">{spec.label}</span>
-                            </button>
-                        }
-                    }).collect_view()}
-                </div>
+                <div class="field-label">"Customize Your Character"</div>
+                <CharacterCustomizer compact=false />
 
                 <button type="submit" class="btn btn-primary btn-lg join-submit" data-testid="join-btn">
                     "JOIN STAGE"
@@ -216,22 +232,24 @@ fn LobbyScreen() -> impl IntoView {
 
     let save_preset_name = RwSignal::new(String::new());
     let show_profile_edit = RwSignal::new(false);
+    let packs_expanded = RwSignal::new(false);
+    let combine_source = RwSignal::new(Option::<PlayerId>::None);
 
     let rules_signal =
         Signal::derive(move || state.room.get().map(|r| r.active_rules).unwrap_or_default());
-    let selected_game_id = Signal::derive(move || {
-        state
-            .room
-            .get()
-            .map(|r| r.selected_game_id)
-            .unwrap_or_else(|| game_cabo::GAME_ID.to_owned())
-    });
+    let selected_game_opt =
+        Signal::derive(move || state.room.get().and_then(|r| r.selected_game_id));
+    let selected_game_id = Signal::derive(move || selected_game_opt.get().unwrap_or_default());
     let active_descriptor = Memo::new(move |_| state.active_game_descriptor());
     let min_players = move || active_descriptor.get().map(|d| d.min_players).unwrap_or(2);
-    let max_players = move || active_descriptor.get().map(|d| d.max_players).unwrap_or(4);
+    let max_players = move || active_descriptor.get().map(|d| d.max_players).unwrap_or(8);
     let max_seats = move || state.room.get().map(|r| r.max_seats).unwrap_or(8);
     let player_count = move || state.room.get().map(|r| r.players.len()).unwrap_or(0);
-    let can_start = move || player_count() >= min_players() && player_count() <= max_players();
+    let can_start = move || {
+        selected_game_opt.get().is_some()
+            && player_count() >= min_players()
+            && player_count() <= max_players()
+    };
     let room_code = move || {
         state
             .room
@@ -241,11 +259,13 @@ fn LobbyScreen() -> impl IntoView {
     };
     let active_preset_id = move || state.room.get().and_then(|r| r.active_preset_id);
     let active_game_title = move || {
-        let gid = selected_game_id.get();
+        let Some(gid) = selected_game_opt.get() else {
+            return ("Waiting for Host to pick a game".to_owned(), false);
+        };
         let fallback = active_descriptor
             .get()
             .map(|d| d.name)
-            .unwrap_or_else(|| "CABO (2nd Edition)".to_owned());
+            .unwrap_or_else(|| gid.to_uppercase());
         let pack = state.active_pack_for(&gid);
         (
             localized_title(pack.as_ref(), &fallback),
@@ -262,6 +282,7 @@ fn LobbyScreen() -> impl IntoView {
                 </div>
                 <div class="header-actions">
                     <ConnectionBadge />
+                    <SettingsButton />
                     <MuteButton />
                 </div>
             </header>
@@ -283,7 +304,11 @@ fn LobbyScreen() -> impl IntoView {
                     >"Edit Me"</button>
                 </div>
                 <div class="room-cap-note">
-                    {move || format!("Selected game supports {}–{} players.", min_players(), max_players())}
+                    {move || if selected_game_opt.get().is_some() {
+                        format!("Selected game supports {}–{} players.", min_players(), max_players())
+                    } else {
+                        "Pick a game below to set player limits and rules.".to_owned()
+                    }}
                 </div>
 
                 {move || show_profile_edit.get().then(|| view! {
@@ -295,20 +320,7 @@ fn LobbyScreen() -> impl IntoView {
                             prop:value=move || state.draft_name.get()
                             on:input=move |ev| state.draft_name.set(event_target_value(&ev))
                         />
-                        <div class="mini-avatar-row">
-                            {AVATAR_CATALOG.iter().map(|spec| {
-                                let id = AvatarId(spec.id);
-                                view! {
-                                    <button
-                                        type="button"
-                                        class=move || if state.draft_avatar.get().0 % 8 == spec.id { "mini-av-btn selected" } else { "mini-av-btn" }
-                                        on:click=move |_| state.draft_avatar.set(id)
-                                    >
-                                        <AvatarChip avatar=id size_class="avatar-xs" />
-                                    </button>
-                                }
-                            }).collect_view()}
-                        </div>
+                        <CharacterCustomizer compact=false />
                         <button
                             type="button"
                             class="btn btn-secondary btn-sm"
@@ -316,9 +328,12 @@ fn LobbyScreen() -> impl IntoView {
                             on:click=move |_| {
                                 let name = state.draft_name.get_untracked().trim().to_owned();
                                 if !name.is_empty() {
+                                    let av = state.draft_avatar.get_untracked();
+                                    let prof = state.draft_avatar_profile.get_untracked().sanitized(av);
                                     state.send(ClientMsg::UpdateProfile {
                                         name,
-                                        avatar: state.draft_avatar.get_untracked(),
+                                        avatar: av,
+                                        avatar_profile: Some(prof),
                                     });
                                     show_profile_edit.set(false);
                                 }
@@ -330,19 +345,33 @@ fn LobbyScreen() -> impl IntoView {
                 <div class="roster-list" data-testid="player-roster">
                     {move || {
                         let players = state.room.get().map(|r| r.players).unwrap_or_default();
+                        let total_players = players.len();
                         let me_now = my_id();
+                        let combine_src = combine_source.get();
                         players.into_iter().map(|p| {
                             let pid_host = p.id.clone();
                             let pid_kick = p.id.clone();
                             let pid_rm = p.id.clone();
+                            let pid_comb_start = p.id.clone();
+                            let pid_comb_target = p.id.clone();
                             let is_me = me_now.as_ref() == Some(&p.id);
+                            let is_combine_src = combine_src.as_ref() == Some(&p.id);
                             let row_test = format!("player-row-{}", p.id.as_str());
                             let host_btn_test = format!("make-host-btn-{}", p.id.as_str());
                             let kick_btn_test = format!("kick-btn-{}", p.id.as_str());
                             let rm_bot_test = format!("remove-bot-btn-{}", p.id.as_str());
+                            let combine_btn_test = format!("combine-btn-{}", p.id.as_str());
+                            let row_cls = if is_combine_src {
+                                "roster-row is-combine-source"
+                            } else if is_me {
+                                "roster-row is-me"
+                            } else {
+                                "roster-row"
+                            };
+                            let show_controls = is_host.get() && (!is_me || total_players >= 2);
                             view! {
-                                <div class=if is_me { "roster-row is-me" } else { "roster-row" } data-testid=row_test>
-                                    <AvatarChip avatar=p.avatar size_class="avatar-sm" />
+                                <div class=row_cls data-testid=row_test>
+                                    <CharacterAvatar avatar=p.avatar profile=Some(p.avatar_profile.clone()) size_class="avatar-sm" name_label=Some(p.name.clone()) />
                                     <div class="roster-info">
                                         <div class="roster-name">
                                             {p.name.clone()}
@@ -352,9 +381,47 @@ fn LobbyScreen() -> impl IntoView {
                                             {(!p.connected && !p.is_bot).then(|| view! { <span class="badge-offline">"OFFLINE"</span> })}
                                         </div>
                                     </div>
-                                    {(is_host.get() && !is_me).then(|| view! {
+                                    {show_controls.then(|| view! {
                                         <div class="roster-controls">
-                                            {(!p.is_bot).then(|| {
+                                            {(total_players >= 2).then(|| {
+                                                if is_combine_src {
+                                                    view! {
+                                                        <button
+                                                            type="button"
+                                                            class="chip-btn"
+                                                            data-testid=combine_btn_test.clone()
+                                                            on:click=move |_| combine_source.set(None)
+                                                        >"Cancel"</button>
+                                                    }.into_any()
+                                                } else if let Some(src_id) = combine_src.clone() {
+                                                    let primary_id = pid_comb_target.clone();
+                                                    view! {
+                                                        <button
+                                                            type="button"
+                                                            class="chip-btn"
+                                                            data-testid=combine_btn_test.clone()
+                                                            on:click=move |_| {
+                                                                state.send(ClientMsg::CombinePlayers {
+                                                                    primary_player_id: primary_id.clone(),
+                                                                    secondary_player_id: src_id.clone(),
+                                                                });
+                                                                combine_source.set(None);
+                                                            }
+                                                        >"Merge Here"</button>
+                                                    }.into_any()
+                                                } else {
+                                                    let start_id = pid_comb_start.clone();
+                                                    view! {
+                                                        <button
+                                                            type="button"
+                                                            class="chip-btn"
+                                                            data-testid=combine_btn_test.clone()
+                                                            on:click=move |_| combine_source.set(Some(start_id.clone()))
+                                                        >"Combine"</button>
+                                                    }.into_any()
+                                                }
+                                            })}
+                                            {(!is_me && !p.is_bot).then(|| {
                                                 let target = pid_host.clone();
                                                 view! {
                                                     <button
@@ -367,31 +434,33 @@ fn LobbyScreen() -> impl IntoView {
                                                     >"Host"</button>
                                                 }
                                             })}
-                                            {if p.is_bot {
-                                                let bot_id = pid_rm.clone();
-                                                view! {
-                                                    <button
-                                                        type="button"
-                                                        class="chip-btn chip-danger"
-                                                        data-testid=rm_bot_test.clone()
-                                                        on:click=move |_| state.send(ClientMsg::RemoveBot {
-                                                            bot_id: bot_id.clone(),
-                                                        })
-                                                    >"Remove"</button>
-                                                }.into_any()
-                                            } else {
-                                                let target = pid_kick.clone();
-                                                view! {
-                                                    <button
-                                                        type="button"
-                                                        class="chip-btn chip-danger"
-                                                        data-testid=kick_btn_test.clone()
-                                                        on:click=move |_| state.send(ClientMsg::KickPlayer {
-                                                            target_player_id: target.clone(),
-                                                        })
-                                                    >"Kick"</button>
-                                                }.into_any()
-                                            }}
+                                            {(!is_me).then(|| {
+                                                if p.is_bot {
+                                                    let bot_id = pid_rm.clone();
+                                                    view! {
+                                                        <button
+                                                            type="button"
+                                                            class="chip-btn chip-danger"
+                                                            data-testid=rm_bot_test.clone()
+                                                            on:click=move |_| state.send(ClientMsg::RemoveBot {
+                                                                bot_id: bot_id.clone(),
+                                                            })
+                                                        >"Remove"</button>
+                                                    }.into_any()
+                                                } else {
+                                                    let target = pid_kick.clone();
+                                                    view! {
+                                                        <button
+                                                            type="button"
+                                                            class="chip-btn chip-danger"
+                                                            data-testid=kick_btn_test.clone()
+                                                            on:click=move |_| state.send(ClientMsg::KickPlayer {
+                                                                target_player_id: target.clone(),
+                                                            })
+                                                        >"Kick"</button>
+                                                    }.into_any()
+                                                }
+                                            })}
                                         </div>
                                     })}
                                 </div>
@@ -420,7 +489,7 @@ fn LobbyScreen() -> impl IntoView {
                                 data-testid="add-bot-btn"
                                 disabled=is_full
                                 on:click=move |_| {
-                                    play_sfx(SfxCue::ButtonTap, state.muted.get_untracked());
+                                    state.play_cue(SfxCue::ButtonTap);
                                     state.send(ClientMsg::AddBot { name: None });
                                 }
                             >"+ Add Bot"</button>
@@ -434,25 +503,38 @@ fn LobbyScreen() -> impl IntoView {
                     <div class="host-panel">
                         <div class="panel-card">
                             <div class="section-head">
-                                <h2>"Select Game (8 Ready)"</h2>
+                                <h2>{move || if selected_game_opt.get().is_some() { "Selected Game" } else { "Choose a Game" }}</h2>
+                                {move || selected_game_opt.get().is_some().then(|| view! {
+                                    <button
+                                        type="button"
+                                        class="btn btn-ghost btn-xs"
+                                        data-testid="change-game-btn"
+                                        on:click=move |_| {
+                                            state.play_cue(SfxCue::ButtonTap);
+                                            state.send_clear_selected_game();
+                                        }
+                                    >"← Change Game"</button>
+                                })}
                             </div>
                             <div class="game-selector-grid" data-testid="game-selector-grid">
                                 {move || {
-                                    let current_gid = selected_game_id.get();
+                                    let current_gid = selected_game_opt.get();
                                     state.game_catalog.get().into_iter().map(|desc| {
                                         let gid = desc.id.clone();
                                         let gid_send = gid.clone();
-                                        let is_active = gid == current_gid;
+                                        let is_active = current_gid.as_deref() == Some(gid.as_str());
                                         let test_id = format!("game-select-{gid}");
                                         let pack = state.active_pack_for(&gid);
                                         let title = localized_title(pack.as_ref(), &desc.name);
                                         let has_custom = has_custom_title(pack.as_ref());
                                         let cls = if is_active { "game-tile active" } else { "game-tile" };
                                         let cap = format!("{}–{} PLAYERS", desc.min_players, desc.max_players);
+                                        let emblem = game_emblem(&gid);
                                         view! {
                                             <button
                                                 type="button"
                                                 class=cls
+                                                data-game-card=gid.clone()
                                                 data-testid=test_id
                                                 on:click=move |_| {
                                                     state.play_cue(SfxCue::ButtonTap);
@@ -461,7 +543,10 @@ fn LobbyScreen() -> impl IntoView {
                                                     });
                                                 }
                                             >
-                                                <div class="game-tile-tag">{cap}</div>
+                                                <div class="game-tile-top">
+                                                    <span class="game-tile-emblem" aria-hidden="true">{emblem}</span>
+                                                    <span class="game-tile-tag">{cap}</span>
+                                                </div>
                                                 <div
                                                     class="game-tile-name"
                                                     data-testid=if is_active && has_custom { Some("pack-custom-title") } else { None }
@@ -474,122 +559,147 @@ fn LobbyScreen() -> impl IntoView {
                             </div>
                         </div>
 
-                        <VisualPackManager selected_game_id=selected_game_id />
+                        <Show when=move || selected_game_opt.get().is_some()>
+                            <div class="panel-card" data-testid="house-rules-panel">
+                                <div class="section-head">
+                                    <h2>{move || format!("{} House Rules", active_game_title().0)}</h2>
+                                </div>
 
-                        <div class="panel-card">
-                            <div class="section-head">
-                                <h2>"House Rules & Presets"</h2>
-                            </div>
-
-                            <label class="field-label" for="preset-select">"Rule Preset"</label>
-                            <select
-                                id="preset-select"
-                                class="select-input"
-                                data-testid="preset-select"
-                                prop:value=move || active_preset_id().unwrap_or_default()
-                                on:change=move |ev| {
-                                    let val = event_target_value(&ev);
-                                    if !val.is_empty() {
-                                        state.send(ClientMsg::ApplyPreset { preset_id: val });
-                                    }
-                                }
-                            >
-                                <option value="">"Custom / Unsaved"</option>
-                                {move || state.presets.get().into_iter().map(|pr| {
-                                    let label = if pr.built_in {
-                                        pr.name.clone()
-                                    } else {
-                                        format!("★ {}", pr.name)
-                                    };
-                                    view! {
-                                        <option value=pr.id>{label}</option>
-                                    }
-                                }).collect_view()}
-                            </select>
-
-                            <div class="preset-chips">
-                                {move || state.presets.get().into_iter().map(|pr| {
-                                    let pr_id = pr.id.clone();
-                                    let pr_id_del = pr.id.clone();
-                                    let chip_test = format!("preset-chip-{}", pr.id);
-                                    let del_test = format!("delete-preset-btn-{}", pr.id);
-                                    let chip_active = move || active_preset_id().as_deref() == Some(pr.id.as_str());
-                                    view! {
-                                        <div class=move || if chip_active() { "preset-chip-wrap active" } else { "preset-chip-wrap" }>
-                                            <button
-                                                type="button"
-                                                class="preset-chip-btn"
-                                                data-testid=chip_test
-                                                on:click=move |_| state.send(ClientMsg::ApplyPreset {
-                                                    preset_id: pr_id.clone(),
-                                                })
-                                            >{pr.name.clone()}</button>
-                                            {(!pr.built_in).then(|| view! {
-                                                <button
-                                                    type="button"
-                                                    class="preset-del-btn"
-                                                    data-testid=del_test
-                                                    title="Delete custom preset"
-                                                    on:click=move |_| state.send(ClientMsg::DeletePreset {
-                                                        preset_id: pr_id_del.clone(),
-                                                    })
-                                                >"×"</button>
-                                            })}
-                                        </div>
-                                    }
-                                }).collect_view()}
-                            </div>
-
-                            <div class="save-preset-row">
-                                <input
-                                    type="text"
-                                    class="text-input text-input-sm"
-                                    data-testid="save-preset-name"
-                                    maxlength="32"
-                                    placeholder="Name custom preset…"
-                                    prop:value=move || save_preset_name.get()
-                                    on:input=move |ev| save_preset_name.set(event_target_value(&ev))
-                                />
-                                <button
-                                    type="button"
-                                    class="btn btn-secondary btn-sm"
-                                    data-testid="save-preset-btn"
-                                    disabled=move || save_preset_name.get().trim().is_empty()
-                                    on:click=move |_| {
-                                        let name = save_preset_name.get_untracked().trim().to_owned();
-                                        if !name.is_empty() {
-                                            state.send(ClientMsg::SavePreset {
-                                                name,
-                                                description: "Custom house rules".to_owned(),
-                                            });
-                                            save_preset_name.set(String::new());
+                                <label class="field-label" for="preset-select">"Rule Preset"</label>
+                                <select
+                                    id="preset-select"
+                                    class="select-input"
+                                    data-testid="preset-select"
+                                    prop:value=move || active_preset_id().unwrap_or_default()
+                                    on:change=move |ev| {
+                                        let val = event_target_value(&ev);
+                                        if !val.is_empty() {
+                                            state.send(ClientMsg::ApplyPreset { preset_id: val });
                                         }
                                     }
-                                >"Save Preset"</button>
+                                >
+                                    <option value="">"Custom / Unsaved"</option>
+                                    {move || {
+                                        let gid = selected_game_id.get();
+                                        state.presets.get().into_iter().filter(|pr| pr.game_id == gid).map(|pr| {
+                                            let label = if pr.built_in {
+                                                pr.name.clone()
+                                            } else {
+                                                format!("★ {}", pr.name)
+                                            };
+                                            view! {
+                                                <option value=pr.id>{label}</option>
+                                            }
+                                        }).collect_view()
+                                    }}
+                                </select>
+
+                                <div class="preset-chips">
+                                    {move || {
+                                        let gid = selected_game_id.get();
+                                        state.presets.get().into_iter().filter(|pr| pr.game_id == gid).map(|pr| {
+                                            let pr_id = pr.id.clone();
+                                            let pr_id_del = pr.id.clone();
+                                            let chip_test = format!("preset-chip-{}", pr.id);
+                                            let del_test = format!("delete-preset-btn-{}", pr.id);
+                                            let chip_active = move || active_preset_id().as_deref() == Some(pr.id.as_str());
+                                            view! {
+                                                <div class=move || if chip_active() { "preset-chip-wrap active" } else { "preset-chip-wrap" }>
+                                                    <button
+                                                        type="button"
+                                                        class="preset-chip-btn"
+                                                        data-testid=chip_test
+                                                        on:click=move |_| state.send(ClientMsg::ApplyPreset {
+                                                            preset_id: pr_id.clone(),
+                                                        })
+                                                    >{pr.name.clone()}</button>
+                                                    {(!pr.built_in).then(|| view! {
+                                                        <button
+                                                            type="button"
+                                                            class="preset-del-btn"
+                                                            data-testid=del_test
+                                                            title="Delete custom preset"
+                                                            on:click=move |_| state.send(ClientMsg::DeletePreset {
+                                                                preset_id: pr_id_del.clone(),
+                                                            })
+                                                        >"×"</button>
+                                                    })}
+                                                </div>
+                                            }
+                                        }).collect_view()
+                                    }}
+                                </div>
+
+                                <div class="save-preset-row">
+                                    <input
+                                        type="text"
+                                        class="text-input text-input-sm"
+                                        data-testid="save-preset-name"
+                                        maxlength="32"
+                                        placeholder="Name custom preset…"
+                                        prop:value=move || save_preset_name.get()
+                                        on:input=move |ev| save_preset_name.set(event_target_value(&ev))
+                                    />
+                                    <button
+                                        type="button"
+                                        class="btn btn-secondary btn-sm"
+                                        data-testid="save-preset-btn"
+                                        disabled=move || save_preset_name.get().trim().is_empty()
+                                        on:click=move |_| {
+                                            let name = save_preset_name.get_untracked().trim().to_owned();
+                                            if !name.is_empty() {
+                                                state.send(ClientMsg::SavePreset {
+                                                    name,
+                                                    description: "Custom house rules".to_owned(),
+                                                });
+                                                save_preset_name.set(String::new());
+                                            }
+                                        }
+                                    >"Save Preset"</button>
+                                </div>
+
+                                {move || active_descriptor.get().map(|desc| view! {
+                                    <RuleEditor descriptor=desc rules=rules_signal />
+                                })}
                             </div>
 
-                            {move || active_descriptor.get().map(|desc| view! {
-                                <RuleEditor descriptor=desc rules=rules_signal />
-                            })}
-                        </div>
+                            <div class="sticky-cta">
+                                <button
+                                    type="button"
+                                    class="btn btn-primary btn-xl"
+                                    data-testid="start-game-btn"
+                                    disabled=move || !can_start()
+                                    on:click=move |_| {
+                                        state.play_cue(SfxCue::ButtonTap);
+                                        state.send(ClientMsg::StartGame);
+                                    }
+                                >
+                                    {move || if can_start() {
+                                        format!("START {}", active_game_title().0.to_uppercase())
+                                    } else {
+                                        format!("NEED {}+ PLAYERS", min_players())
+                                    }}
+                                </button>
+                            </div>
+                        </Show>
 
-                        <div class="sticky-cta">
+                        <div class="packs-accordion" data-testid="visual-packs-accordion">
                             <button
                                 type="button"
-                                class="btn btn-primary btn-xl"
-                                data-testid="start-game-btn"
-                                disabled=move || !can_start()
+                                class="accordion-toggle"
+                                data-testid="visual-packs-toggle"
+                                aria-expanded=move || if packs_expanded.get() { "true" } else { "false" }
                                 on:click=move |_| {
-                                    play_sfx(SfxCue::ButtonTap, state.muted.get_untracked());
-                                    state.send(ClientMsg::StartGame);
+                                    state.play_cue(SfxCue::ButtonTap);
+                                    packs_expanded.update(|v| *v = !*v);
                                 }
                             >
-                                {move || if can_start() {
-                                    "START GAME".to_owned()
-                                } else {
-                                    format!("NEED {}+ PLAYERS", min_players())
-                                }}
+                                <span>"Visual Packs & Mods"</span>
+                                <span class="accordion-chevron">{move || if packs_expanded.get() { "▲" } else { "▼" }}</span>
                             </button>
+                            <Show when=move || packs_expanded.get()>
+                                <VisualPackManager selected_game_id=selected_game_id />
+                            </Show>
                         </div>
                     </div>
                 }.into_any()
@@ -600,8 +710,10 @@ fn LobbyScreen() -> impl IntoView {
                         <h2 data-testid=move || if active_game_title().1 { Some("pack-custom-title") } else { None }>
                             {move || active_game_title().0}
                         </h2>
-                        {move || view! { <RulesSummaryChips rules=rules_signal.get() /> }}
-                        <p class="waiting-note">"Waiting for the Host to start the match…"</p>
+                        {move || selected_game_opt.get().is_some().then(|| view! {
+                            <RulesSummaryChips rules=rules_signal.get() />
+                        })}
+                        <p class="waiting-note">"Waiting for the Host to choose and start the match…"</p>
                     </div>
                 }.into_any()
             }}
@@ -845,7 +957,7 @@ fn CaboTableView() -> impl IntoView {
                                         view! {
                                             <div class=opp_cls>
                                                 <div class="opp-head">
-                                                    <AvatarChip avatar=opp.avatar size_class="avatar-xs" />
+                                                    <CharacterAvatar avatar=opp.avatar size_class="avatar-xs" name_label=Some(opp.name.clone()) />
                                                     <span class="opp-name">
                                                         {opp.name.clone()}
                                                         {opp.is_bot.then(|| view! { <span class="badge-bot-sm">"BOT"</span> })}
@@ -881,7 +993,7 @@ fn CaboTableView() -> impl IntoView {
                                                                         });
                                                                     } else if can_swap {
                                                                         selected_target.set(Some((target_id.clone(), slot_idx)));
-                                                                        play_sfx(SfxCue::ButtonTap, state.muted.get_untracked());
+                                                                        state.play_cue(SfxCue::ButtonTap);
                                                                     }
                                                                 }
                                                             >
@@ -1028,7 +1140,7 @@ fn CaboTableView() -> impl IntoView {
                                                                 state.send_cabo_action(CaboAction::UsePeekOwn { slot_index: slot_idx });
                                                             } else if can_swap {
                                                                 selected_own_slots.set(vec![slot_idx]);
-                                                                play_sfx(SfxCue::ButtonTap, state.muted.get_untracked());
+                                                                state.play_cue(SfxCue::ButtonTap);
                                                             } else if can_select_own_exchange {
                                                                 selected_own_slots.update(|list| {
                                                                     if let Some(pos) = list.iter().position(|&i| i == slot_idx) {
@@ -1038,7 +1150,7 @@ fn CaboTableView() -> impl IntoView {
                                                                         list.sort_unstable();
                                                                     }
                                                                 });
-                                                                play_sfx(SfxCue::ButtonTap, state.muted.get_untracked());
+                                                                state.play_cue(SfxCue::ButtonTap);
                                                             }
                                                         }
                                                     >

@@ -375,7 +375,7 @@ impl GameModule for SkyjoGame {
             Vec::new()
         };
 
-        let seats = state
+        let seats: Vec<platform_core::SceneSeat> = state
             .players
             .iter()
             .enumerate()
@@ -508,6 +508,23 @@ impl GameModule for SkyjoGame {
             ),
         };
 
+        let current_player_id = seats
+            .iter()
+            .find(|s| s.is_active)
+            .map(|s| s.player_id.clone());
+        let next_player_id = current_player_id.as_ref().and_then(|curr| {
+            let idx = seats.iter().position(|s| &s.player_id == curr)?;
+            (seats.len() >= 2).then(|| seats[(idx + 1) % seats.len()].player_id.clone())
+        });
+        let seats = seats
+            .into_iter()
+            .map(|mut seat| {
+                for (i, card) in seat.cards.iter_mut().enumerate() {
+                    card.slot_index = Some(i);
+                }
+                seat
+            })
+            .collect();
         TableSceneSpec {
             game_id: GAME_ID.to_owned(),
             game_title: "SKYJO".to_owned(),
@@ -526,6 +543,10 @@ impl GameModule for SkyjoGame {
             can_next_round: state.phase == SkyjoPhase::RoundEnd,
             match_over: state.phase == SkyjoPhase::GameOver,
             rule_summary,
+            current_player_id,
+            next_player_id,
+            turn_direction: platform_core::TurnDirection::Clockwise,
+            ..TableSceneSpec::default()
         }
     }
 
@@ -1078,5 +1099,8 @@ fn cleared_scene_card(owner_id: Option<PlayerId>) -> SceneCard {
         sublabel: Some("CLEARED".to_owned()),
         accent_hex: "#1f2937".to_owned(),
         owner_id,
+        is_selected: false,
+        is_highlighted: false,
+        slot_index: None,
     }
 }

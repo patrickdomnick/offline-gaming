@@ -552,8 +552,8 @@ pub fn RulesSummaryChips(rules: BTreeMap<String, RuleValue>) -> impl IntoView {
     let selected_id = state
         .room
         .get_untracked()
-        .map(|r| r.selected_game_id)
-        .unwrap_or_else(|| game_cabo::GAME_ID.to_owned());
+        .and_then(|r| r.selected_game_id)
+        .unwrap_or_default();
 
     let chips: Vec<String> = if selected_id == game_cabo::GAME_ID {
         cabo_rule_chips(&rules)
@@ -1254,5 +1254,649 @@ pub fn PrivateRevealModal(reveal: PendingReveal) -> impl IntoView {
             </div>
         }
         .into_any()
+    }
+}
+
+/// Header gear button opening the global Settings modal.
+#[component]
+pub fn SettingsButton() -> impl IntoView {
+    let state = expect_context::<AppState>();
+    view! {
+        <button
+            type="button"
+            class="icon-btn"
+            data-testid="settings-toggle"
+            aria-label="Global settings"
+            title="Settings"
+            on:click=move |_| {
+                state.play_cue(SfxCue::ButtonTap);
+                state.settings_open.update(|v| *v = !*v);
+            }
+        >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+        </button>
+    }
+}
+
+/// Global audio & motion settings modal accessible from every phone/TV screen.
+#[component]
+pub fn GlobalSettingsModal() -> impl IntoView {
+    let state = expect_context::<AppState>();
+    view! {
+        <Show when=move || state.settings_open.get()>
+            <div class="reveal-backdrop settings-backdrop" role="dialog" aria-modal="true" data-testid="global-settings-modal">
+                <div class="panel-card settings-card">
+                    <div class="section-head">
+                        <h2>"Studio Settings"</h2>
+                        <button
+                            type="button"
+                            class="btn btn-ghost btn-xs"
+                            data-testid="settings-close-btn"
+                            on:click=move |_| state.settings_open.set(false)
+                        >"Done"</button>
+                    </div>
+
+                    <div class="settings-section">
+                        <div class="field-label">"Audio Channels"</div>
+                        <label class="settings-toggle-row">
+                            <span>"Master Mute"</span>
+                            <input
+                                type="checkbox"
+                                prop:checked=move || state.muted.get()
+                                on:change=move |ev| {
+                                    let val = event_target_checked(&ev);
+                                    state.muted.set(val);
+                                    crate::state::store_muted(val);
+                                }
+                            />
+                        </label>
+                        <label class="settings-slider-row">
+                            <span>{move || format!("Sound Effects ({}%)", (state.sfx_volume.get() * 100.0).round() as i32)}</span>
+                            <input
+                                type="range"
+                                min="0"
+                                max="100"
+                                step="5"
+                                prop:value=move || ((state.sfx_volume.get() * 100.0).round() as i32).to_string()
+                                on:input=move |ev| {
+                                    if let Ok(v) = event_target_value(&ev).parse::<f32>() {
+                                        let norm = (v / 100.0).clamp(0.0, 1.0);
+                                        state.sfx_volume.set(norm);
+                                        crate::state::store_sfx_volume(norm);
+                                    }
+                                }
+                            />
+                        </label>
+                        <label class="settings-slider-row">
+                            <span>{move || format!("Background Sound ({}%)", (state.ambience_volume.get() * 100.0).round() as i32)}</span>
+                            <input
+                                type="range"
+                                min="0"
+                                max="100"
+                                step="5"
+                                prop:value=move || ((state.ambience_volume.get() * 100.0).round() as i32).to_string()
+                                on:input=move |ev| {
+                                    if let Ok(v) = event_target_value(&ev).parse::<f32>() {
+                                        let norm = (v / 100.0).clamp(0.0, 1.0);
+                                        state.ambience_volume.set(norm);
+                                        crate::state::store_ambience_volume(norm);
+                                    }
+                                }
+                            />
+                        </label>
+                        <label class="settings-toggle-row">
+                            <span>"Narrator Cues"</span>
+                            <input
+                                type="checkbox"
+                                prop:checked=move || state.narrator_enabled.get()
+                                on:change=move |ev| {
+                                    let val = event_target_checked(&ev);
+                                    state.narrator_enabled.set(val);
+                                    crate::state::store_narrator_enabled(val);
+                                    if val {
+                                        crate::audio::play_narrator_chime(state.muted.get_untracked(), true);
+                                    }
+                                }
+                            />
+                        </label>
+                        <div class="settings-btn-row">
+                            <button
+                                type="button"
+                                class="btn btn-secondary btn-xs"
+                                on:click=move |_| state.play_cue(SfxCue::AbilityTrigger)
+                            >"Test SFX"</button>
+                            <button
+                                type="button"
+                                class="btn btn-secondary btn-xs"
+                                on:click=move |_| crate::audio::play_ambience_preview(state.muted.get_untracked(), state.ambience_volume.get_untracked())
+                            >"Test Ambience"</button>
+                        </div>
+                    </div>
+
+                    <div class="settings-section">
+                        <div class="field-label">"Visuals & Motion"</div>
+                        <label class="settings-toggle-row">
+                            <span>"Reduced Motion"</span>
+                            <input
+                                type="checkbox"
+                                prop:checked=move || state.reduced_motion.get()
+                                on:change=move |ev| {
+                                    let val = event_target_checked(&ev);
+                                    state.reduced_motion.set(val);
+                                    crate::state::store_reduced_motion(val);
+                                }
+                            />
+                        </label>
+                    </div>
+                </div>
+            </div>
+        </Show>
+    }
+}
+
+/// PlayLink-style stylized SVG character avatar or circular cropped selfie portrait.
+#[component]
+pub fn CharacterAvatar(
+    avatar: AvatarId,
+    #[prop(default = None)] profile: Option<platform_core::PlayerAvatar>,
+    #[prop(default = "avatar-md")] size_class: &'static str,
+    #[prop(default = None)] name_label: Option<String>,
+) -> impl IntoView {
+    let p = profile.unwrap_or_else(|| platform_core::PlayerAvatar::from_avatar_id(avatar));
+    let base = p.base_color.clone();
+    let body = p.body_color.clone();
+    let head = p.head_color.clone();
+    let head_path = match p.head_shape % platform_core::PlayerAvatar::HEAD_SHAPE_COUNT {
+        1 => view! { <ellipse cx="50" cy="40" rx="19" ry="23" fill=head.clone() /> }.into_any(),
+        2 => view! { <rect x="29" y="20" width="42" height="38" rx="9" fill=head.clone() /> }
+            .into_any(),
+        3 => view! { <polygon points="50,17 70,29 70,51 50,62 30,51 30,29" fill=head.clone() /> }
+            .into_any(),
+        4 => view! {
+            <g>
+                <polygon points="33,30 30,14 45,25" fill=head.clone() />
+                <polygon points="67,30 70,14 55,25" fill=head.clone() />
+                <circle cx="50" cy="40" r="20" fill=head.clone() />
+            </g>
+        }
+        .into_any(),
+        5 => view! { <rect x="31" y="19" width="38" height="41" rx="18" fill=head.clone() /> }
+            .into_any(),
+        _ => view! { <circle cx="50" cy="40" r="20" fill=head.clone() /> }.into_any(),
+    };
+    let hair_view = match p.hair % platform_core::PlayerAvatar::HAIR_COUNT {
+        1 => view! { <path d="M31 35 Q50 13 69 35 L66 26 Q50 16 34 26 Z" fill="#2a1f3d" /> }.into_any(),
+        2 => view! { <polygon points="31,34 37,15 44,24 50,11 56,24 63,15 69,34" fill="#2a1f3d" /> }.into_any(),
+        3 => view! { <path d="M28 46 Q29 15 50 15 Q71 15 72 46 L67 42 Q66 26 50 24 Q34 26 33 42 Z" fill="#3a233d" /> }.into_any(),
+        4 => view! {
+            <g fill="#2d1e2f">
+                <circle cx="34" cy="28" r="7"/><circle cx="44" cy="21" r="7"/>
+                <circle cx="56" cy="21" r="7"/><circle cx="66" cy="28" r="7"/>
+            </g>
+        }.into_any(),
+        5 => view! {
+            <g fill="#362233">
+                <path d="M31 34 Q50 14 69 34 Z"/>
+                <circle cx="72" cy="38" r="7"/>
+            </g>
+        }.into_any(),
+        _ => view! { <g></g> }.into_any(),
+    };
+    let eyes_view = match p.eyes % platform_core::PlayerAvatar::EYES_COUNT {
+        1 => view! {
+            <g stroke="#1b1429" stroke-width="2.6" fill="none" stroke-linecap="round">
+                <path d="M39 40 Q43 35 47 40"/><path d="M53 40 Q57 35 61 40"/>
+            </g>
+        }.into_any(),
+        2 => view! {
+            <g>
+                <circle cx="43" cy="39" r="3.2" fill="#1b1429"/>
+                <path d="M53 40 Q57 36 61 40" stroke="#1b1429" stroke-width="2.6" fill="none" stroke-linecap="round"/>
+            </g>
+        }.into_any(),
+        3 => view! {
+            <g>
+                <line x1="38" y1="34" x2="47" y2="37" stroke="#1b1429" stroke-width="2.4"/>
+                <line x1="62" y1="34" x2="53" y2="37" stroke="#1b1429" stroke-width="2.4"/>
+                <circle cx="43" cy="40" r="2.8" fill="#1b1429"/><circle cx="57" cy="40" r="2.8" fill="#1b1429"/>
+            </g>
+        }.into_any(),
+        4 => view! {
+            <g>
+                <circle cx="42" cy="39" r="4.8" fill="#fff"/><circle cx="42" cy="39" r="2.4" fill="#1b1429"/>
+                <circle cx="58" cy="39" r="4.8" fill="#fff"/><circle cx="58" cy="39" r="2.4" fill="#1b1429"/>
+            </g>
+        }.into_any(),
+        5 => view! {
+            <g stroke="#1b1429" stroke-width="2.6" fill="none" stroke-linecap="round">
+                <line x1="38" y1="40" x2="47" y2="40"/><line x1="53" y1="40" x2="62" y2="40"/>
+            </g>
+        }.into_any(),
+        _ => view! {
+            <g fill="#1b1429">
+                <circle cx="42.5" cy="39" r="3.1"/><circle cx="57.5" cy="39" r="3.1"/>
+                <circle cx="43.5" cy="37.8" r="1" fill="#fff"/><circle cx="58.5" cy="37.8" r="1" fill="#fff"/>
+            </g>
+        }.into_any(),
+    };
+    let glasses_view = match p.glasses % platform_core::PlayerAvatar::GLASSES_COUNT {
+        1 => view! {
+            <g fill="none" stroke="#ffd166" stroke-width="2.4">
+                <circle cx="42.5" cy="39" r="7.2"/><circle cx="57.5" cy="39" r="7.2"/>
+                <line x1="49.7" y1="39" x2="50.3" y2="39"/>
+            </g>
+        }.into_any(),
+        2 => view! {
+            <g fill="#141322" stroke="#e5e7eb" stroke-width="1.4">
+                <rect x="34" y="34" width="14" height="9" rx="3"/><rect x="52" y="34" width="14" height="9" rx="3"/>
+                <line x1="48" y1="37" x2="52" y2="37"/>
+            </g>
+        }.into_any(),
+        3 => view! {
+            <rect x="33" y="34" width="34" height="9" rx="4.5" fill="#00e5ff" fill-opacity="0.72" stroke="#ffffff" stroke-width="1.4"/>
+        }.into_any(),
+        4 => view! {
+            <circle cx="57.5" cy="39" r="7.5" fill="none" stroke="#ffd166" stroke-width="2.4"/>
+        }.into_any(),
+        _ => view! { <g></g> }.into_any(),
+    };
+    let hat_view = match p.hat % platform_core::PlayerAvatar::HAT_COUNT {
+        1 => view! {
+            <g>
+                <path d="M31 27 Q50 10 69 27 Z" fill=base.clone() />
+                <rect x="31" y="24" width="44" height="5" rx="2.5" fill=base.clone() />
+            </g>
+        }.into_any(),
+        2 => view! {
+            <g>
+                <path d="M31 28 Q50 10 69 28 Z" fill="#ef476f"/>
+                <circle cx="50" cy="11" r="4.5" fill="#fff"/>
+            </g>
+        }.into_any(),
+        3 => view! {
+            <polygon points="34,25 36,11 45,19 50,8 55,19 64,11 66,25" fill="#ffd166" stroke="#b45309" stroke-width="1.2"/>
+        }.into_any(),
+        4 => view! {
+            <g fill="#1d1b2d">
+                <rect x="28" y="22" width="44" height="5" rx="2"/>
+                <rect x="36" y="6" width="28" height="17" rx="2"/>
+                <rect x="36" y="18" width="28" height="4" fill="#ef476f"/>
+            </g>
+        }.into_any(),
+        5 => view! {
+            <g>
+                <polygon points="50,3 31,26 69,26" fill="#5b21b6"/>
+                <ellipse cx="50" cy="26" rx="24" ry="4.5" fill="#4c1d95"/>
+                <text x="50" y="20" text-anchor="middle" font-size="9" fill="#ffd166">"★"</text>
+            </g>
+        }.into_any(),
+        6 => view! {
+            <ellipse cx="50" cy="12" rx="16" ry="4.5" fill="none" stroke="#ffd166" stroke-width="3.2"/>
+        }.into_any(),
+        _ => view! { <g></g> }.into_any(),
+    };
+    let ring_style = format!("border-color: {base}; box-shadow: 0 0 14px {base}66;");
+    let safe_photo = p
+        .photo_url
+        .clone()
+        .filter(|u| u.starts_with("/api/avatars/"));
+
+    view! {
+        <span class=format!("char-avatar {size_class}") style=ring_style title=name_label.clone().unwrap_or_default()>
+            {if let Some(url) = safe_photo {
+                view! {
+                    <img
+                        class="char-avatar-photo"
+                        src=url
+                        alt=name_label.as_ref().cloned().unwrap_or_else(|| "Player photo".to_owned())
+                        draggable="false"
+                    />
+                }.into_any()
+            } else {
+                view! {
+                    <svg class="char-avatar-svg" viewBox="0 0 100 100" aria-hidden="true">
+                        <circle cx="50" cy="50" r="48" fill="#171333"/>
+                        <ellipse cx="50" cy="90" rx="34" ry="18" fill=base/>
+                        <path d="M24 92 Q26 62 50 62 Q74 62 76 92 Z" fill=body/>
+                        {head_path}
+                        {hair_view}
+                        {eyes_view}
+                        <path d="M43 49 Q50 54 57 49" fill="none" stroke="#6b3428" stroke-width="2.2" stroke-linecap="round"/>
+                        {glasses_view}
+                        {hat_view}
+                    </svg>
+                }.into_any()
+            }}
+        </span>
+    }
+}
+
+/// Interactive PlayLink-style character builder with selfie photo crop & upload.
+#[component]
+pub fn CharacterCustomizer(#[prop(default = false)] compact: bool) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    let expanded = RwSignal::new(!compact);
+
+    let set_prof = move |f: Box<dyn FnOnce(&mut platform_core::PlayerAvatar)>| {
+        state.draft_avatar_profile.update(|p| f(p));
+        let prof = state.draft_avatar_profile.get_untracked();
+        crate::state::store_avatar_profile(&prof);
+    };
+
+    let on_selfie_selected = move |ev: web_sys::Event| {
+        let Some(input) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
+        else {
+            return;
+        };
+        let Some(file) = input.files().and_then(|fl| fl.get(0)) else {
+            return;
+        };
+        let Ok(obj_url) = web_sys::Url::create_object_url_with_blob(&file) else {
+            state.flash_error("Could not read selected photo.".to_owned());
+            return;
+        };
+        let Ok(img) = web_sys::HtmlImageElement::new() else {
+            let _ = web_sys::Url::revoke_object_url(&obj_url);
+            return;
+        };
+        let obj_url_clone = obj_url.clone();
+        let img_clone = img.clone();
+        let closure = wasm_bindgen::closure::Closure::once(move || {
+            let _ = web_sys::Url::revoke_object_url(&obj_url_clone);
+            let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+                return;
+            };
+            let Ok(el) = doc.create_element("canvas") else {
+                return;
+            };
+            let Ok(canvas) = el.dyn_into::<web_sys::HtmlCanvasElement>() else {
+                return;
+            };
+            canvas.set_width(192);
+            canvas.set_height(192);
+            let Ok(Some(ctx_val)) = canvas.get_context("2d") else {
+                return;
+            };
+            let Ok(ctx) = ctx_val.dyn_into::<web_sys::CanvasRenderingContext2d>() else {
+                return;
+            };
+            let w = img_clone.natural_width() as f64;
+            let h = img_clone.natural_height() as f64;
+            if w <= 1.0 || h <= 1.0 {
+                state.flash_error("Invalid image dimensions.".to_owned());
+                return;
+            }
+            let side = w.min(h);
+            let sx = (w - side) * 0.5;
+            let sy = (h - side) * 0.5;
+            let _ = ctx
+                .draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+                    &img_clone, sx, sy, side, side, 0.0, 0.0, 192.0, 192.0,
+                );
+            let data_url = canvas
+                .to_data_url_with_type("image/jpeg")
+                .unwrap_or_default();
+            if let Some(b64) = data_url.split(',').nth(1)
+                && let Some(bytes) = decode_base64_simple(b64)
+            {
+                if let Some(tok) = state.session_token.get_untracked()
+                    && state.joined.get_untracked()
+                {
+                    crate::state::upload_avatar_photo_async(tok.as_str().to_owned(), bytes, state);
+                } else {
+                    state.pending_selfie_bytes.set(Some(bytes));
+                    state.flash_error("Selfie ready! Tap JOIN STAGE to upload it.".to_owned());
+                }
+            }
+        });
+        img.set_onload(Some(closure.as_ref().unchecked_ref()));
+        closure.forget();
+        img.set_src(&obj_url);
+    };
+
+    view! {
+        <div class="customizer-wrap" data-testid="character-customizer">
+            <div class="customizer-preview-row">
+                {move || view! {
+                    <CharacterAvatar
+                        avatar=state.draft_avatar.get()
+                        profile=Some(state.draft_avatar_profile.get())
+                        size_class="avatar-xl"
+                    />
+                }}
+                <div class="customizer-preview-actions">
+                    <label class="btn btn-secondary btn-xs selfie-upload-btn" for="selfie-upload-input">
+                        "Use Selfie Photo"
+                    </label>
+                    <input
+                        id="selfie-upload-input"
+                        type="file"
+                        accept="image/*"
+                        capture="user"
+                        class="pack-file-input"
+                        data-testid="selfie-upload-input"
+                        on:change=on_selfie_selected
+                    />
+                    {move || {
+                        let has_photo = state.draft_avatar_profile.get().photo_url.is_some()
+                            || state.pending_selfie_bytes.get().is_some();
+                        has_photo.then(|| view! {
+                            <button
+                                type="button"
+                                class="btn btn-ghost btn-xs"
+                                data-testid="selfie-clear-btn"
+                                on:click=move |_| {
+                                    state.pending_selfie_bytes.set(None);
+                                    state.draft_avatar_profile.update(|p| p.photo_url = None);
+                                    if let Some(tok) = state.session_token.get_untracked()
+                                        && state.joined.get_untracked()
+                                    {
+                                        crate::state::delete_avatar_photo_async(
+                                            tok.as_str().to_owned(),
+                                            state,
+                                        );
+                                    }
+                                }
+                            >"Remove Photo"</button>
+                        })
+                    }}
+                    <button
+                        type="button"
+                        class="btn btn-ghost btn-xs"
+                        data-testid="customizer-toggle"
+                        on:click=move |_| expanded.update(|v| *v = !*v)
+                    >
+                        {move || if expanded.get() { "Hide Style" } else { "Customize Style" }}
+                    </button>
+                </div>
+            </div>
+
+            <div class="avatar-picker-grid">
+                {platform_core::AVATAR_CATALOG.iter().map(|spec| {
+                    let id = AvatarId(spec.id);
+                    let is_selected = move || state.draft_avatar.get().0 % 8 == spec.id;
+                    let test_id = format!("avatar-option-{}", spec.id);
+                    let btn_style = format!("--av-color: {};", spec.color_hex);
+                    view! {
+                        <button
+                            type="button"
+                            class=move || if is_selected() { "avatar-pick-btn selected" } else { "avatar-pick-btn" }
+                            style=btn_style
+                            data-testid=test_id
+                            aria-pressed=move || if is_selected() { "true" } else { "false" }
+                            on:click=move |_| {
+                                state.draft_avatar.set(id);
+                                let existing_photo = state.draft_avatar_profile.get_untracked().photo_url;
+                                let mut next = platform_core::PlayerAvatar::from_avatar_id(id);
+                                next.photo_url = existing_photo;
+                                state.draft_avatar_profile.set(next.clone());
+                                crate::state::store_avatar_profile(&next);
+                                state.play_cue(SfxCue::ButtonTap);
+                            }
+                        >
+                            <AvatarChip avatar=id size_class="avatar-sm" />
+                            <span class="avatar-pick-label">{spec.label}</span>
+                        </button>
+                    }
+                }).collect_view()}
+            </div>
+
+            <Show when=move || expanded.get()>
+                <div class="customizer-controls">
+                    <div class="cust-color-row">
+                        <label class="cust-color-field">
+                            <span>"Base"</span>
+                            <input type="color" prop:value=move || state.draft_avatar_profile.get().base_color on:input=move |ev| {
+                                let v = event_target_value(&ev);
+                                set_prof(Box::new(move |p| p.base_color = v));
+                            }/>
+                        </label>
+                        <label class="cust-color-field">
+                            <span>"Body"</span>
+                            <input type="color" prop:value=move || state.draft_avatar_profile.get().body_color on:input=move |ev| {
+                                let v = event_target_value(&ev);
+                                set_prof(Box::new(move |p| p.body_color = v));
+                            }/>
+                        </label>
+                        <label class="cust-color-field">
+                            <span>"Head"</span>
+                            <input type="color" prop:value=move || state.draft_avatar_profile.get().head_color on:input=move |ev| {
+                                let v = event_target_value(&ev);
+                                set_prof(Box::new(move |p| p.head_color = v));
+                            }/>
+                        </label>
+                    </div>
+                    <div class="cust-cycle-grid">
+                        <button type="button" class="chip-btn" on:click=move |_| set_prof(Box::new(|p| p.head_shape = (p.head_shape + 1) % platform_core::PlayerAvatar::HEAD_SHAPE_COUNT))>
+                            {move || format!("Head: {}", ["Round", "Oval", "Square", "Hex", "Cat", "Bean"][(state.draft_avatar_profile.get().head_shape % 6) as usize])}
+                        </button>
+                        <button type="button" class="chip-btn" on:click=move |_| set_prof(Box::new(|p| p.hat = (p.hat + 1) % platform_core::PlayerAvatar::HAT_COUNT))>
+                            {move || format!("Hat: {}", ["None", "Cap", "Beanie", "Crown", "Top Hat", "Wizard", "Halo"][(state.draft_avatar_profile.get().hat % 7) as usize])}
+                        </button>
+                        <button type="button" class="chip-btn" on:click=move |_| set_prof(Box::new(|p| p.eyes = (p.eyes + 1) % platform_core::PlayerAvatar::EYES_COUNT))>
+                            {move || format!("Eyes: {}", ["Classic", "Happy", "Wink", "Fierce", "Wide", "Sleepy"][(state.draft_avatar_profile.get().eyes % 6) as usize])}
+                        </button>
+                        <button type="button" class="chip-btn" on:click=move |_| set_prof(Box::new(|p| p.glasses = (p.glasses + 1) % platform_core::PlayerAvatar::GLASSES_COUNT))>
+                            {move || format!("Glasses: {}", ["None", "Round", "Shades", "Visor", "Monocle"][(state.draft_avatar_profile.get().glasses % 5) as usize])}
+                        </button>
+                        <button type="button" class="chip-btn" on:click=move |_| set_prof(Box::new(|p| p.hair = (p.hair + 1) % platform_core::PlayerAvatar::HAIR_COUNT))>
+                            {move || format!("Hair: {}", ["None", "Short", "Spiky", "Bob", "Curly", "Tail"][(state.draft_avatar_profile.get().hair % 6) as usize])}
+                        </button>
+                    </div>
+                </div>
+            </Show>
+        </div>
+    }
+}
+
+fn decode_base64_simple(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u32 = 0;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// Catan-style horizontal top player HUD strip for `/tv` stages.
+#[component]
+pub fn TvPlayerHud() -> impl IntoView {
+    let state = expect_context::<AppState>();
+    view! {
+        <div class="tv-catan-hud" data-testid="tv-player-hud">
+            {move || {
+                let scene = state.tv_table_scene.get();
+                let room_players = state.room.get().map(|r| r.players).unwrap_or_default();
+                let current_id = scene.as_ref().and_then(|s| s.current_player_id.clone());
+                let next_id = scene.as_ref().and_then(|s| s.next_player_id.clone());
+                let dir_glyph = match scene.as_ref().map(|s| s.turn_direction).unwrap_or_default() {
+                    platform_core::TurnDirection::Clockwise => "↻ CW",
+                    platform_core::TurnDirection::CounterClockwise => "↺ CCW",
+                };
+                let cards = if let Some(sc) = scene.as_ref() {
+                    sc.seats.iter().map(|seat| {
+                        let profile = room_players
+                            .iter()
+                            .find(|p| p.id == seat.player_id)
+                            .map(|p| p.avatar_profile.clone());
+                        let is_curr = current_id.as_ref() == Some(&seat.player_id) || seat.is_active;
+                        let is_next = !is_curr && next_id.as_ref() == Some(&seat.player_id);
+                        let color = profile
+                            .as_ref()
+                            .map(|p| p.base_color.clone())
+                            .unwrap_or_else(|| seat.avatar.clamped().color_hex.to_owned());
+                        let cls = if is_curr {
+                            "hud-banner is-active"
+                        } else if is_next {
+                            "hud-banner is-next"
+                        } else {
+                            "hud-banner"
+                        };
+                        let sub_text = if seat.score_label.to_ascii_lowercase().contains("card") {
+                            seat.score_label.clone()
+                        } else {
+                            format!("{} · {} cards", seat.score_label, seat.cards.len())
+                        };
+                        view! {
+                            <div class=cls style=format!("--hud-color: {color};")>
+                                <CharacterAvatar avatar=seat.avatar profile=profile size_class="avatar-sm" name_label=Some(seat.name.clone()) />
+                                <div class="hud-banner-meta">
+                                    <div class="hud-banner-name">
+                                        {seat.name.clone()}
+                                        {is_curr.then(|| view! { <span class="hud-tag hud-tag-turn">"TURN"</span> })}
+                                        {is_next.then(|| view! { <span class="hud-tag hud-tag-next">"NEXT"</span> })}
+                                    </div>
+                                    <div class="hud-banner-sub">{sub_text}</div>
+                                </div>
+                            </div>
+                        }
+                    }).collect_view().into_any()
+                } else {
+                    room_players.into_iter().map(|p| {
+                        let color = p.avatar_profile.base_color.clone();
+                        view! {
+                            <div class="hud-banner" style=format!("--hud-color: {color};")>
+                                <CharacterAvatar avatar=p.avatar profile=Some(p.avatar_profile) size_class="avatar-sm" name_label=Some(p.name.clone()) />
+                                <div class="hud-banner-meta">
+                                    <div class="hud-banner-name">{p.name}</div>
+                                    <div class="hud-banner-sub">"Ready"</div>
+                                </div>
+                            </div>
+                        }
+                    }).collect_view().into_any()
+                };
+                let last_move = scene.as_ref().and_then(|s| s.last_move_summary.clone());
+                view! {
+                    <div class="hud-strip-row">
+                        <div class="hud-banners">{cards}</div>
+                        <div class="hud-dir-pill">{dir_glyph}</div>
+                    </div>
+                    {last_move.map(|msg| view! {
+                        <div class="hud-move-pill" data-testid="tv-last-move">{msg}</div>
+                    })}
+                }
+            }}
+        </div>
     }
 }

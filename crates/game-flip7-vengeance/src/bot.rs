@@ -5,7 +5,7 @@ use crate::engine::{
 };
 use crate::types::{PlayerRoundStatus, VengeanceAction, VengeanceCard, VengeancePhase};
 use platform_core::PlayerId;
-use rand::Rng;
+use rand::RngExt;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use std::collections::BTreeMap;
@@ -64,7 +64,7 @@ pub fn bot_decide(
     let my_total = state.total_scores[bot_idx] + current_score;
     let behind = best_opp_total - my_total;
 
-    let mut threshold = 27.0 + rng.gen_range(-3.0..=3.0);
+    let mut threshold = 27.0 + rng.random_range(-3.0..=3.0);
     if behind >= 35 {
         threshold += 8.0;
     }
@@ -124,7 +124,7 @@ fn decide_pending(
                     impact,
                     projected_total(state, i),
                     round_pts,
-                    rng.gen_range(0..100),
+                    rng.random_range(0..100),
                 )
             })?;
             Some(VengeanceAction::AssignModifier {
@@ -162,7 +162,7 @@ fn decide_pending(
                 (
                     uniq * 10 + stayed_bonus + flip7_risk + round_pts / 2,
                     projected_total(state, i),
-                    rng.gen_range(0..100),
+                    rng.random_range(0..100),
                 )
             })?;
             Some(VengeanceAction::AssignActionTarget {
@@ -322,7 +322,7 @@ fn decide_pending(
             }
             let leader = (0..state.players.len())
                 .filter(|&i| i != bot_idx)
-                .max_by_key(|&i| (projected_total(state, i), rng.gen_range(0..100)));
+                .max_by_key(|&i| (projected_total(state, i), rng.random_range(0..100)));
             let subtract_target = leader.and_then(|l_idx| {
                 let l_total = projected_total(state, l_idx);
                 let my_total = state.total_scores[bot_idx]

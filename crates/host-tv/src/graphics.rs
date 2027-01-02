@@ -404,12 +404,15 @@ pub fn apply_camera_tier(
                 .remove::<bevy::pbr::ContactShadows>();
             #[cfg(feature = "solari")]
             if solari_available {
-                commands
-                    .entity(camera_entity)
-                    .insert(bevy::solari::prelude::SolariLighting {
+                commands.entity(camera_entity).insert((
+                    bevy::camera::CameraMainTextureUsages::default()
+                        .with(bevy::render::render_resource::TextureUsages::STORAGE_BINDING),
+                    Msaa::Off,
+                    bevy::solari::prelude::SolariLighting {
                         restir: true,
                         ..default()
-                    });
+                    },
+                ));
             }
             #[cfg(not(feature = "solari"))]
             let _ = solari_available;

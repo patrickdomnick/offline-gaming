@@ -302,6 +302,7 @@ async fn full_multi_client_ws_flow_privacy_reconnect_host_handoff_and_match() {
         &ClientMsg::Join {
             name: "Alice".into(),
             avatar: AvatarId(0),
+            avatar_profile: None,
             session_token: None,
             as_tv: false,
         },
@@ -336,6 +337,7 @@ async fn full_multi_client_ws_flow_privacy_reconnect_host_handoff_and_match() {
         &ClientMsg::Join {
             name: "Bob".into(),
             avatar: AvatarId(1),
+            avatar_profile: None,
             session_token: None,
             as_tv: false,
         },
@@ -370,6 +372,7 @@ async fn full_multi_client_ws_flow_privacy_reconnect_host_handoff_and_match() {
         &ClientMsg::Join {
             name: "TV".into(),
             avatar: AvatarId(0),
+            avatar_profile: None,
             session_token: None,
             as_tv: true,
         },
@@ -406,6 +409,22 @@ async fn full_multi_client_ws_flow_privacy_reconnect_host_handoff_and_match() {
     assert!(
         matches!(room_msg, ServerMsg::RoomUpdated { room, .. } if room.players.iter().any(|p| p.is_bot && p.name == "Robo"))
     );
+
+    assert_eq!(p1_room.selected_game_id, None);
+    ws_send(
+        &mut p1,
+        &ClientMsg::SelectGame {
+            game_id: "cabo".into(),
+        },
+    )
+    .await;
+    ws_recv_until(&mut p1, Duration::from_secs(2), |m| {
+        matches!(
+            m,
+            ServerMsg::RoomUpdated { room, .. } if room.selected_game_id.as_deref() == Some("cabo")
+        )
+    })
+    .await;
 
     ws_send(
         &mut p1,
@@ -510,6 +529,7 @@ async fn full_multi_client_ws_flow_privacy_reconnect_host_handoff_and_match() {
         &ClientMsg::Join {
             name: "Cara".into(),
             avatar: AvatarId(2),
+            avatar_profile: None,
             session_token: None,
             as_tv: false,
         },
@@ -555,6 +575,7 @@ async fn full_multi_client_ws_flow_privacy_reconnect_host_handoff_and_match() {
         &ClientMsg::Join {
             name: "WrongName".into(),
             avatar: AvatarId(7),
+            avatar_profile: None,
             session_token: Some(p2_token),
             as_tv: false,
         },
@@ -975,6 +996,7 @@ async fn visual_pack_upload_assets_presets_reload_delete_and_security_guards() {
         &ClientMsg::Join {
             name: "Alice".into(),
             avatar: AvatarId(0),
+            avatar_profile: None,
             session_token: None,
             as_tv: false,
         },
@@ -998,6 +1020,7 @@ async fn visual_pack_upload_assets_presets_reload_delete_and_security_guards() {
         &ClientMsg::Join {
             name: "Bob".into(),
             avatar: AvatarId(1),
+            avatar_profile: None,
             session_token: None,
             as_tv: false,
         },
@@ -1338,6 +1361,7 @@ async fn room_capacity_spectator_demotion_and_promotion() {
             &ClientMsg::Join {
                 name: name.into(),
                 avatar: AvatarId(idx as u8),
+                avatar_profile: None,
                 session_token: None,
                 as_tv: false,
             },
@@ -1366,7 +1390,7 @@ async fn room_capacity_spectator_demotion_and_promotion() {
             ws_recv_until(&mut ws, Duration::from_secs(2), |m| {
                 matches!(
                     m,
-                    ServerMsg::RoomUpdated { room, .. } if room.selected_game_id == "uno"
+                    ServerMsg::RoomUpdated { room, .. } if room.selected_game_id.as_deref() == Some("uno")
                 )
             })
             .await;
@@ -1423,7 +1447,7 @@ async fn room_capacity_spectator_demotion_and_promotion() {
     let (cabo_msg, _) = ws_recv_until(&mut clients[0], Duration::from_secs(2), |m| {
         matches!(
             m,
-            ServerMsg::RoomUpdated { room, .. } if room.selected_game_id == "cabo"
+            ServerMsg::RoomUpdated { room, .. } if room.selected_game_id.as_deref() == Some("cabo")
         )
     })
     .await;
@@ -1457,7 +1481,7 @@ async fn room_capacity_spectator_demotion_and_promotion() {
         matches!(
             m,
             ServerMsg::RoomUpdated { room, .. }
-                if room.selected_game_id == "uno"
+                if room.selected_game_id.as_deref() == Some("uno")
                     && room.players.len() == 5
                     && room.spectators.is_empty()
         )
@@ -1472,6 +1496,335 @@ async fn room_capacity_spectator_demotion_and_promotion() {
     } else {
         unreachable!();
     }
+
+    server.shutdown().await;
+}
+
+async fn http_raw_bytes(
+    port: u16,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    body: &[u8],
+) -> (u16, Vec<(String, String)>, Vec<u8>) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("tcp connect");
+    let mut req =
+        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+    if let Some(tok) = token {
+        req.push_str(&format!("X-Session-Token: {tok}\r\n"));
+    }
+    if !body.is_empty() {
+        req.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).await.expect("write head");
+    if !body.is_empty() {
+        stream.write_all(body).await.expect("write body");
+    }
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).await.expect("read resp");
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("valid HTTP delimiter");
+    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
+    let body_bytes = raw[split + 4..].to_vec();
+    let mut lines = head.lines();
+    let status: u16 = lines
+        .next()
+        .expect("status line")
+        .split_whitespace()
+        .nth(1)
+        .expect("status code")
+        .parse()
+        .expect("numeric status");
+    let headers = lines
+        .filter_map(|line| {
+            line.split_once(':')
+                .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned()))
+        })
+        .collect();
+    (status, headers, body_bytes)
+}
+
+#[tokio::test]
+async fn main_menu_clear_game_and_avatar_photo_api() {
+    let data = TempDir::new("offline-gaming-menu-avatar");
+    let server = start_server(ServerConfig {
+        bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        port: 0,
+        room_code: Some("MENU".into()),
+        data_dir: Some(data.path.clone()),
+        packs_dir: None,
+        web_dir: None,
+        enable_mdns: false,
+        mdns_hostname: "play".into(),
+        bot_delay_ms: 10,
+        watch_packs: false,
+    })
+    .await
+    .expect("start server");
+    let port = server.bound_addr.port();
+
+    // Room starts with no game preselected and 8-seat capacity.
+    let info_resp = http_request(port, "GET", "/api/info", None).await;
+    assert_eq!(info_resp.status, 200);
+    let info: serde_json::Value = serde_json::from_str(&info_resp.body).unwrap();
+    assert!(info["room"]["selected_game_id"].is_null());
+
+    // Host joins with a spoofed photo_url — server must strip it and clamp indices.
+    let mut host = ws_connect(port).await;
+    let spoofed = platform_core::PlayerAvatar {
+        head_shape: 99,
+        base_color: "#11aa22".into(),
+        body_color: "not-a-hex".into(),
+        head_color: "#ffddaa".into(),
+        hat: 20,
+        eyes: 12,
+        glasses: 9,
+        hair: 11,
+        photo_url: Some("https://evil.example/tracker.png".into()),
+    };
+    ws_send(
+        &mut host,
+        &ClientMsg::Join {
+            name: "Host".into(),
+            avatar: AvatarId(0),
+            avatar_profile: Some(spoofed),
+            session_token: None,
+            as_tv: false,
+        },
+    )
+    .await;
+    let (welcome, _) = ws_recv_until(&mut host, Duration::from_secs(2), |m| {
+        matches!(m, ServerMsg::Welcome { .. })
+    })
+    .await;
+    let (host_id, host_token) = match welcome {
+        ServerMsg::Welcome {
+            player_id: Some(id),
+            session_token: Some(tok),
+            room,
+            ..
+        } => {
+            let prof = &room.players[0].avatar_profile;
+            assert!(prof.photo_url.is_none());
+            assert_eq!(prof.base_color, "#11AA22");
+            assert!(prof.head_shape < platform_core::PlayerAvatar::HEAD_SHAPE_COUNT);
+            assert!(prof.hat < platform_core::PlayerAvatar::HAT_COUNT);
+            assert!(prof.body_color.starts_with('#'));
+            (id, tok)
+        }
+        other => panic!("unexpected welcome: {other:?}"),
+    };
+
+    // Starting or updating rules before picking a game is rejected.
+    ws_send(&mut host, &ClientMsg::StartGame).await;
+    ws_recv_until(
+        &mut host,
+        Duration::from_secs(2),
+        |m| matches!(m, ServerMsg::Error { message } if message.contains("select a game")),
+    )
+    .await;
+
+    // Select CABO, then ClearSelectedGame returns to None.
+    ws_send(
+        &mut host,
+        &ClientMsg::SelectGame {
+            game_id: "cabo".into(),
+        },
+    )
+    .await;
+    ws_recv_until(&mut host, Duration::from_secs(2), |m| {
+        matches!(
+            m,
+            ServerMsg::RoomUpdated { room, .. } if room.selected_game_id.as_deref() == Some("cabo")
+        )
+    })
+    .await;
+    ws_send(&mut host, &ClientMsg::ClearSelectedGame).await;
+    ws_recv_until(&mut host, Duration::from_secs(2), |m| {
+        matches!(
+            m,
+            ServerMsg::RoomUpdated { room, .. } if room.selected_game_id.is_none()
+        )
+    })
+    .await;
+
+    // Avatar photo API rejects invalid bytes & missing token.
+    let (bad_status, _, _) = http_raw_bytes(
+        port,
+        "POST",
+        "/api/avatar-photo",
+        Some(host_token.as_str()),
+        b"not-an-image",
+    )
+    .await;
+    assert_eq!(bad_status, 400);
+
+    let (unauth_status, _, _) = http_raw_bytes(
+        port,
+        "POST",
+        "/api/avatar-photo",
+        None,
+        b"\x89PNG\r\n\x1a\nfake",
+    )
+    .await;
+    assert_eq!(unauth_status, 401);
+
+    // Valid minimal PNG upload succeeds, serves with nosniff + no-cache, and deletes cleanly.
+    let png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01".to_vec();
+    let (up_status, _, up_body) = http_raw_bytes(
+        port,
+        "POST",
+        "/api/avatar-photo",
+        Some(host_token.as_str()),
+        &png_bytes,
+    )
+    .await;
+    assert_eq!(up_status, 201);
+    let up_json: serde_json::Value = serde_json::from_slice(&up_body).unwrap();
+    let photo_url = up_json["photo_url"].as_str().unwrap();
+    assert!(photo_url.starts_with(&format!("/api/avatars/{}", host_id.as_str())));
+
+    let (get_status, get_headers, get_body) =
+        http_raw_bytes(port, "GET", photo_url, None, &[]).await;
+    assert_eq!(get_status, 200);
+    assert!(
+        get_headers
+            .iter()
+            .any(|(k, v)| k == "x-content-type-options" && v == "nosniff")
+    );
+    assert_eq!(get_body, png_bytes);
+
+    let (del_status, _, _) = http_raw_bytes(
+        port,
+        "DELETE",
+        "/api/avatar-photo",
+        Some(host_token.as_str()),
+        &[],
+    )
+    .await;
+    assert_eq!(del_status, 204);
+
+    let (gone_status, _, _) = http_raw_bytes(
+        port,
+        "GET",
+        &format!("/api/avatars/{}", host_id.as_str()),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(gone_status, 404);
+
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn combine_players_merges_seats_and_rebinds_secondary_socket() {
+    let data = TempDir::new("offline-gaming-combine");
+    let server = start_server(ServerConfig {
+        bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        port: 0,
+        room_code: Some("MERG".into()),
+        data_dir: Some(data.path.clone()),
+        packs_dir: None,
+        web_dir: None,
+        enable_mdns: false,
+        mdns_hostname: "play".into(),
+        bot_delay_ms: 10,
+        watch_packs: false,
+    })
+    .await
+    .expect("start server");
+    let port = server.bound_addr.port();
+
+    let mut alice = ws_connect(port).await;
+    ws_send(
+        &mut alice,
+        &ClientMsg::Join {
+            name: "Alice".into(),
+            avatar: AvatarId(0),
+            avatar_profile: None,
+            session_token: None,
+            as_tv: false,
+        },
+    )
+    .await;
+    let (wa, _) = ws_recv_until(&mut alice, Duration::from_secs(2), |m| {
+        matches!(m, ServerMsg::Welcome { .. })
+    })
+    .await;
+    let alice_id = match wa {
+        ServerMsg::Welcome {
+            player_id: Some(id),
+            ..
+        } => id,
+        other => panic!("unexpected alice welcome: {other:?}"),
+    };
+
+    let mut bob = ws_connect(port).await;
+    ws_send(
+        &mut bob,
+        &ClientMsg::Join {
+            name: "Bob".into(),
+            avatar: AvatarId(1),
+            avatar_profile: None,
+            session_token: None,
+            as_tv: false,
+        },
+    )
+    .await;
+    let (wb, _) = ws_recv_until(&mut bob, Duration::from_secs(2), |m| {
+        matches!(m, ServerMsg::Welcome { .. })
+    })
+    .await;
+    let bob_id = match wb {
+        ServerMsg::Welcome {
+            player_id: Some(id),
+            ..
+        } => id,
+        other => panic!("unexpected bob welcome: {other:?}"),
+    };
+
+    // Host combines Bob into Alice -> single seat "Alice & Bob", Bob's socket receives Welcome for Alice's ID.
+    ws_send(
+        &mut alice,
+        &ClientMsg::CombinePlayers {
+            primary_player_id: alice_id.clone(),
+            secondary_player_id: bob_id.clone(),
+        },
+    )
+    .await;
+    let (bob_rebound, _) = ws_recv_until(&mut bob, Duration::from_secs(2), |m| {
+        matches!(
+            m,
+            ServerMsg::Welcome {
+                player_id: Some(pid),
+                ..
+            } if pid == &alice_id
+        )
+    })
+    .await;
+    match bob_rebound {
+        ServerMsg::Welcome { room, .. } => {
+            assert_eq!(room.players.len(), 1);
+            assert_eq!(room.players[0].id, alice_id);
+            assert_eq!(room.players[0].name, "Alice & Bob");
+            assert!(room.players[0].is_host);
+        }
+        _ => unreachable!(),
+    }
+
+    // Disconnecting Bob's shared socket leaves Alice's seat connected.
+    bob.close(None).await.expect("close bob");
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let info_resp = http_request(port, "GET", "/api/info", None).await;
+    let info: serde_json::Value = serde_json::from_str(&info_resp.body).unwrap();
+    assert_eq!(info["room"]["players"].as_array().unwrap().len(), 1);
+    assert_eq!(info["room"]["players"][0]["connected"], true);
 
     server.shutdown().await;
 }

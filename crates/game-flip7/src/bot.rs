@@ -5,7 +5,7 @@ use crate::engine::{
 use crate::rules::Flip7EndMode;
 use crate::types::{ActionKind, Flip7Action, Flip7Card, Flip7Phase, ModifierKind};
 use platform_core::PlayerId;
-use rand::Rng;
+use rand::RngExt;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use std::collections::BTreeMap;
@@ -114,7 +114,7 @@ pub fn bot_decide(state: &mut Flip7State, bot_id: &PlayerId, rng_seed: u64) -> O
     }
 
     let bust_prob = bust_count as f64 / total_remaining as f64;
-    let jitter = rng.gen_range(-1.5..=1.5);
+    let jitter = rng.random_range(-1.5..=1.5);
     if ev_hit + jitter > current_score || (bust_prob < 0.14 && current_score < 32.0) {
         Some(Flip7Action::Hit)
     } else {
@@ -202,7 +202,7 @@ fn choose_action_target(
                     .into_iter()
                     .filter(|&idx| flip_three_danger_score(state, idx) == best_score)
                     .collect();
-                tied[rng.gen_range(0..tied.len())]
+                tied[rng.random_range(0..tied.len())]
             } else {
                 valid_targets[0]
             }

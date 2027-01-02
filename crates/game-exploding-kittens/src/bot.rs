@@ -1,7 +1,7 @@
 use crate::engine::{EkState, next_alive_index, player_index};
 use crate::types::{EkAction, EkCardKind, EkPhase, PendingActionKind};
 use platform_core::PlayerId;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,10 +33,10 @@ pub fn bot_decide(state: &mut EkState, bot_id: &PlayerId, rng_seed: u64) -> Opti
             let deck_len = state.deck.len();
             let position = if deck_len == 0 {
                 0
-            } else if rng.gen_bool(0.35) {
-                rng.gen_range(0..=deck_len.min(2))
+            } else if rng.random_bool(0.35) {
+                rng.random_range(0..=deck_len.min(2))
             } else {
-                rng.gen_range(0..=deck_len)
+                rng.random_range(0..=deck_len)
             };
             Some(EkAction::InsertKitten { position })
         }
@@ -101,23 +101,23 @@ fn decide_nope(
                     | PendingActionKind::Combo3 { .. }
                     | PendingActionKind::Combo5 { .. }
             )
-            && rng.gen_bool(0.35)
+            && rng.random_bool(0.35)
     } else {
         let targets_me = pending.kind.target_player() == Some(bot_id);
         let attack_hits_me = matches!(pending.kind, PendingActionKind::Attack)
             && next_alive_index(state, pending.requester_idx) == Some(bot_idx);
 
         if targets_me {
-            rng.gen_bool(0.30)
+            rng.random_bool(0.30)
         } else if attack_hits_me {
-            rng.gen_bool(0.35)
+            rng.random_bool(0.35)
         } else if matches!(
             pending.kind,
             PendingActionKind::SeeFuture | PendingActionKind::Shuffle | PendingActionKind::Skip
         ) {
-            rng.gen_bool(0.08)
+            rng.random_bool(0.08)
         } else {
-            rng.gen_bool(0.12)
+            rng.random_bool(0.12)
         }
     };
 
@@ -170,17 +170,17 @@ fn decide_turn(
 
     // 3. If under Attack (`turns_owed >= 2`), prefer escaping with Attack or Skip.
     if state.turns_owed >= 2 {
-        if has(EkCardKind::Attack) && rng.gen_bool(0.75) {
+        if has(EkCardKind::Attack) && rng.random_bool(0.75) {
             return EkAction::PlayCard {
                 card: EkCardKind::Attack,
             };
         }
-        if has(EkCardKind::SeeFuture) && can_side_act && rng.gen_bool(0.50) {
+        if has(EkCardKind::SeeFuture) && can_side_act && rng.random_bool(0.50) {
             return EkAction::PlayCard {
                 card: EkCardKind::SeeFuture,
             };
         }
-        if has(EkCardKind::Skip) && rng.gen_bool(0.75) {
+        if has(EkCardKind::Skip) && rng.random_bool(0.75) {
             return EkAction::PlayCard {
                 card: EkCardKind::Skip,
             };
@@ -193,7 +193,7 @@ fn decide_turn(
     let danger = kittens as f64 / deck_len as f64;
 
     // 4. Peek with See the Future when danger rises.
-    if has(EkCardKind::SeeFuture) && can_side_act && danger >= 0.14 && rng.gen_bool(0.55) {
+    if has(EkCardKind::SeeFuture) && can_side_act && danger >= 0.14 && rng.random_bool(0.55) {
         return EkAction::PlayCard {
             card: EkCardKind::SeeFuture,
         };
@@ -212,19 +212,19 @@ fn decide_turn(
     if has(EkCardKind::Favor)
         && can_side_act
         && hand.len() <= 10
-        && rng.gen_bool(0.28)
+        && rng.random_bool(0.28)
         && let Some(target_player) = richest_opponent_with_cards(state, bot_idx)
     {
         return EkAction::PlayFavor { target_player };
     }
 
     // 7. Defensive plays proportional to kitten probability.
-    if danger >= 0.25 && has(EkCardKind::Attack) && rng.gen_bool(0.45) {
+    if danger >= 0.25 && has(EkCardKind::Attack) && rng.random_bool(0.45) {
         return EkAction::PlayCard {
             card: EkCardKind::Attack,
         };
     }
-    if danger >= 0.25 && has(EkCardKind::Skip) && rng.gen_bool(0.40) {
+    if danger >= 0.25 && has(EkCardKind::Skip) && rng.random_bool(0.40) {
         return EkAction::PlayCard {
             card: EkCardKind::Skip,
         };
@@ -233,7 +233,7 @@ fn decide_turn(
         && has(EkCardKind::Shuffle)
         && !state.bot_shuffled_this_turn
         && can_side_act
-        && rng.gen_bool(0.25)
+        && rng.random_bool(0.25)
     {
         return EkAction::PlayCard {
             card: EkCardKind::Shuffle,
@@ -253,7 +253,7 @@ fn maybe_play_combo(state: &EkState, bot_idx: usize, rng: &mut ChaCha8Rng) -> Op
     if let Some(target_player) = richest_opponent_with_cards(state, bot_idx) {
         // 3-of-a-kind cat card steal
         if let Some((&cat, _)) = counts.iter().find(|(k, v)| k.is_cat() && **v >= 3)
-            && rng.gen_bool(0.55)
+            && rng.random_bool(0.55)
         {
             return Some(EkAction::PlayCombo {
                 cards: vec![cat, cat, cat],
@@ -264,7 +264,7 @@ fn maybe_play_combo(state: &EkState, bot_idx: usize, rng: &mut ChaCha8Rng) -> Op
         }
         // 2-of-a-kind cat card steal
         if let Some((&cat, _)) = counts.iter().find(|(k, v)| k.is_cat() && **v >= 2)
-            && rng.gen_bool(0.48)
+            && rng.random_bool(0.48)
         {
             return Some(EkAction::PlayCombo {
                 cards: vec![cat, cat],
@@ -276,7 +276,7 @@ fn maybe_play_combo(state: &EkState, bot_idx: usize, rng: &mut ChaCha8Rng) -> Op
     }
 
     // 5-different combo if discard contains a high-value card worth reclaiming.
-    if !state.discard.is_empty() && rng.gen_bool(0.40) {
+    if !state.discard.is_empty() && rng.random_bool(0.40) {
         let mut unique_cats: Vec<EkCardKind> = Vec::new();
         let mut seen = BTreeSet::new();
         for &c in hand {
@@ -339,7 +339,7 @@ fn choose_worst_card(hand: &[EkCardKind]) -> Option<EkCardKind> {
 }
 
 fn choose_combo3_guess(rng: &mut ChaCha8Rng) -> EkCardKind {
-    let roll: u8 = rng.gen_range(0..100);
+    let roll: u8 = rng.random_range(0..100);
     if roll < 60 {
         EkCardKind::Defuse
     } else if roll < 82 {

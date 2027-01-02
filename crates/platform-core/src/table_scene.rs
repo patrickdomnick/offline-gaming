@@ -15,6 +15,61 @@ pub enum SeatCardLayout {
     Stack,
 }
 
+/// Play direction around the table ring.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnDirection {
+    #[default]
+    Clockwise,
+    CounterClockwise,
+}
+
+/// Logical table zone used by animation hints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "zone", rename_all = "snake_case")]
+pub enum SceneZone {
+    Deck,
+    Discard,
+    Center,
+    Drawn,
+    Hand { player_id: PlayerId, slot: usize },
+}
+
+/// Transient animation hint emitted by game actions so TV clients play card flights and swaps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SceneAnimationHint {
+    MoveCard {
+        from: SceneZone,
+        to: SceneZone,
+        card_key: String,
+        #[serde(default)]
+        face_up: bool,
+        #[serde(default = "default_one_u8")]
+        count: u8,
+    },
+    SwapCards {
+        a: SceneZone,
+        b: SceneZone,
+    },
+    FlipCard {
+        zone: SceneZone,
+        card_key: String,
+        face_up: bool,
+    },
+    SelectCard {
+        zone: SceneZone,
+        label: String,
+    },
+    DealBurst {
+        count: u8,
+    },
+}
+
+fn default_one_u8() -> u8 {
+    1
+}
+
 /// Generic card representation projected onto the Bevy 3D table for any game.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SceneCard {
@@ -28,6 +83,12 @@ pub struct SceneCard {
     pub accent_hex: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_id: Option<PlayerId>,
+    #[serde(default)]
+    pub is_selected: bool,
+    #[serde(default)]
+    pub is_highlighted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_index: Option<usize>,
 }
 
 impl SceneCard {
@@ -39,6 +100,9 @@ impl SceneCard {
             sublabel: None,
             accent_hex: "#2d3561".to_owned(),
             owner_id,
+            is_selected: false,
+            is_highlighted: false,
+            slot_index: None,
         }
     }
 
@@ -56,7 +120,25 @@ impl SceneCard {
             sublabel,
             accent_hex: accent_hex.into(),
             owner_id,
+            is_selected: false,
+            is_highlighted: false,
+            slot_index: None,
         }
+    }
+
+    pub fn with_selected(mut self, is_selected: bool) -> Self {
+        self.is_selected = is_selected;
+        self
+    }
+
+    pub fn with_highlighted(mut self, is_highlighted: bool) -> Self {
+        self.is_highlighted = is_highlighted;
+        self
+    }
+
+    pub fn with_slot(mut self, slot: usize) -> Self {
+        self.slot_index = Some(slot);
+        self
     }
 }
 
@@ -90,7 +172,7 @@ pub struct SceneStanding {
 }
 
 /// Universal data-driven 3D table projection produced by every [`crate::GameModule`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct TableSceneSpec {
     pub game_id: String,
     pub game_title: String,
@@ -110,4 +192,16 @@ pub struct TableSceneSpec {
     pub match_over: bool,
     #[serde(default)]
     pub rule_summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_player_id: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_player_id: Option<PlayerId>,
+    #[serde(default)]
+    pub turn_direction: TurnDirection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_move_summary: Option<String>,
+    #[serde(default)]
+    pub animation_seq: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animation_hints: Vec<SceneAnimationHint>,
 }

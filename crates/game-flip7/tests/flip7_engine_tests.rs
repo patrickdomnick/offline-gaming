@@ -15,6 +15,7 @@ fn make_players(count: usize) -> Vec<PlayerInfo> {
             id: PlayerId(format!("p{i}")),
             name: format!("Player {i}"),
             avatar: AvatarId::default(),
+            avatar_profile: platform_core::PlayerAvatar::default(),
             is_host: i == 0,
             is_bot: i > 0,
             connected: true,

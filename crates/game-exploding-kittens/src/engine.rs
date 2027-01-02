@@ -10,7 +10,7 @@ use platform_core::{
     SeatCardLayout, SfxCue, TableSceneSpec,
 };
 use rand::seq::SliceRandom;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -368,7 +368,7 @@ impl GameModule for ExplodingKittensGame {
             .copied()
             .map(|c| ek_scene_card(c, None));
 
-        let seats = state
+        let seats: Vec<platform_core::SceneSeat> = state
             .players
             .iter()
             .enumerate()
@@ -473,6 +473,30 @@ impl GameModule for ExplodingKittensGame {
             state.rules.rounds_to_win
         );
 
+        let current_player_id = seats
+            .iter()
+            .find(|s| s.is_active)
+            .map(|s| s.player_id.clone());
+        let next_player_id = current_player_id.as_ref().and_then(|curr| {
+            let idx = seats.iter().position(|s| &s.player_id == curr)?;
+            (seats.len() >= 2).then(|| {
+                (1..seats.len())
+                    .map(|offset| &seats[(idx + offset) % seats.len()])
+                    .find(|s| s.status_badge.as_deref() != Some("OUT"))
+                    .unwrap_or(&seats[(idx + 1) % seats.len()])
+                    .player_id
+                    .clone()
+            })
+        });
+        let seats = seats
+            .into_iter()
+            .map(|mut seat| {
+                for (i, card) in seat.cards.iter_mut().enumerate() {
+                    card.slot_index = Some(i);
+                }
+                seat
+            })
+            .collect();
         TableSceneSpec {
             game_id: GAME_ID.to_owned(),
             game_title: "Exploding Kittens".to_owned(),
@@ -491,6 +515,10 @@ impl GameModule for ExplodingKittensGame {
             can_next_round: state.phase == EkPhase::RoundEnd,
             match_over: state.phase == EkPhase::GameOver,
             rule_summary,
+            current_player_id,
+            next_player_id,
+            turn_direction: platform_core::TurnDirection::Clockwise,
+            ..TableSceneSpec::default()
         }
     }
 
@@ -1050,7 +1078,7 @@ fn resolve_pending_action(state: &mut EkState, pending: PendingAction) -> Vec<Ga
                     SfxCue::ButtonTap,
                 )];
             }
-            let steal_pos = state.rng.gen_range(0..state.hands[target_idx].len());
+            let steal_pos = state.rng.random_range(0..state.hands[target_idx].len());
             let stolen = state.hands[target_idx].remove(steal_pos);
             state.hands[req_idx].push(stolen);
 

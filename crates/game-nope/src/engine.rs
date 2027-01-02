@@ -396,7 +396,7 @@ impl GameModule for NopeGame {
             .map(|c| vec![nope_scene_card(&c, None)])
             .unwrap_or_default();
 
-        let seats = state
+        let seats: Vec<platform_core::SceneSeat> = state
             .players
             .iter()
             .enumerate()
@@ -452,6 +452,23 @@ impl GameModule for NopeGame {
         );
 
         let show_podium = matches!(state.phase, NopePhase::RoundEnd | NopePhase::GameOver);
+        let current_player_id = seats
+            .iter()
+            .find(|s| s.is_active)
+            .map(|s| s.player_id.clone());
+        let next_player_id = current_player_id.as_ref().and_then(|curr| {
+            let idx = seats.iter().position(|s| &s.player_id == curr)?;
+            (seats.len() >= 2).then(|| seats[(idx + 1) % seats.len()].player_id.clone())
+        });
+        let seats = seats
+            .into_iter()
+            .map(|mut seat| {
+                for (i, card) in seat.cards.iter_mut().enumerate() {
+                    card.slot_index = Some(i);
+                }
+                seat
+            })
+            .collect();
         TableSceneSpec {
             game_id: GAME_ID.to_owned(),
             game_title: "NOPE!".to_owned(),
@@ -470,6 +487,10 @@ impl GameModule for NopeGame {
             can_next_round: state.phase == NopePhase::RoundEnd,
             match_over: state.phase == NopePhase::GameOver,
             rule_summary,
+            current_player_id,
+            next_player_id,
+            turn_direction: platform_core::TurnDirection::Clockwise,
+            ..TableSceneSpec::default()
         }
     }
 

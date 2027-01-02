@@ -408,7 +408,7 @@ impl GameModule for UnoGame {
         }
 
         let show_podium = matches!(state.phase, UnoPhase::RoundEnd | UnoPhase::GameOver);
-        let seats = state
+        let seats: Vec<platform_core::SceneSeat> = state
             .players
             .iter()
             .enumerate()
@@ -546,6 +546,38 @@ impl GameModule for UnoGame {
             format!("{mode_label} | {}", house_flags.join(" · "))
         };
 
+        let turn_direction = match state.direction {
+            UnoDirection::Clockwise => platform_core::TurnDirection::Clockwise,
+            UnoDirection::CounterClockwise => platform_core::TurnDirection::CounterClockwise,
+        };
+        let current_player_id = seats
+            .iter()
+            .find(|s| s.is_active)
+            .map(|s| s.player_id.clone());
+        let next_player_id = current_player_id.as_ref().and_then(|curr| {
+            let idx = seats.iter().position(|s| &s.player_id == curr)?;
+            if seats.len() < 2 {
+                return None;
+            }
+            let next_idx = match turn_direction {
+                platform_core::TurnDirection::Clockwise => (idx + 1) % seats.len(),
+                platform_core::TurnDirection::CounterClockwise => {
+                    (idx + seats.len() - 1) % seats.len()
+                }
+            };
+            Some(seats[next_idx].player_id.clone())
+        });
+        let seats = seats
+            .into_iter()
+            .map(|mut seat| {
+                for (i, card) in seat.cards.iter_mut().enumerate() {
+                    card.slot_index = Some(i);
+                }
+                seat
+            })
+            .collect();
+        let discard_top = discard_top.map(|c| c.with_highlighted(true));
+
         TableSceneSpec {
             game_id: GAME_ID.to_owned(),
             game_title: "UNO".to_owned(),
@@ -564,6 +596,10 @@ impl GameModule for UnoGame {
             can_next_round: state.phase == UnoPhase::RoundEnd,
             match_over: state.phase == UnoPhase::GameOver,
             rule_summary,
+            current_player_id,
+            next_player_id,
+            turn_direction,
+            ..TableSceneSpec::default()
         }
     }
 
@@ -858,10 +894,23 @@ fn apply_play_card(
     } else {
         String::new()
     };
-    events.push(GameEvent::public(
-        format!("{actor_name} played {}{color_note}.", played.display_name()),
-        card_play_sfx(played.kind),
-    ));
+    let actor_id = state.players[actor_idx].id.clone();
+    events.push(
+        GameEvent::public(
+            format!("{actor_name} played {}{color_note}.", played.display_name()),
+            card_play_sfx(played.kind),
+        )
+        .with_animation(platform_core::SceneAnimationHint::MoveCard {
+            from: platform_core::SceneZone::Hand {
+                player_id: actor_id,
+                slot: 0,
+            },
+            to: platform_core::SceneZone::Discard,
+            card_key: played.card_key(),
+            face_up: true,
+            count: 1,
+        }),
+    );
 
     // Check immediate win before 7-0 hand swap/rotation so an empty hand never rotates away.
     if state.hands[actor_idx].is_empty() {

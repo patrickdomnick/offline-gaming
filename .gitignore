@@ -19,6 +19,7 @@ Cargo.lock.bak
 # Runtime local data
 /data
 presets.json
+host-settings.json
 
 # OS / Editor
 .DS_Store

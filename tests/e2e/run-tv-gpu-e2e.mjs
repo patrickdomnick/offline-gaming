@@ -256,12 +256,12 @@ async function main() {
         graphics: 'high',
         label: 'dx12-high',
         screenshotOut: shotPath,
-        exitAfterFrames: 25,
+        exitAfterFrames: 420,
       });
       const health = await fetch(`${tv.baseUrl}/api/health`).then((r) => r.json()).catch((e) => ({ error: e.message }));
       let exitInfo = null;
       try {
-        exitInfo = await tv.waitExit(30000);
+        exitInfo = await tv.waitExit(60000);
       } catch (err) {
         exitInfo = { error: err.message };
       }
@@ -288,36 +288,49 @@ async function main() {
         graphics: 'solari',
         label: 'vulkan-solari',
         screenshotOut: shotPath,
-        exitAfterFrames: 60,
+        exitAfterFrames: 500,
       });
       let gameStarted = false;
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
       const page = await ctx.newPage();
       try {
         await page.goto(tv.baseUrl, { waitUntil: 'networkidle' });
+        const nameInput = page.getByTestId('name-input');
+        await nameInput.waitFor({ state: 'visible', timeout: 8000 });
+        await nameInput.fill('SolariHost');
+        const joinBtn = page.getByTestId('join-btn');
+        await joinBtn.waitFor({ state: 'visible', timeout: 8000 });
+        await joinBtn.click();
+
+        const caboBtn = page.getByTestId('game-select-cabo');
+        await caboBtn.waitFor({ state: 'visible', timeout: 8000 });
+        await caboBtn.click();
+
+        const addBot = page.getByTestId('add-bot-btn');
+        await addBot.waitFor({ state: 'visible', timeout: 8000 });
+        await addBot.click();
+
+        const startBtn = page.getByTestId('start-game-btn');
+        await startBtn.waitFor({ state: 'visible', timeout: 8000 });
+        await page.waitForFunction(
+          () => {
+            const btn = document.querySelector('[data-testid="start-game-btn"]');
+            return btn && !btn.hasAttribute('disabled');
+          },
+          null,
+          { timeout: 8000 }
+        );
+        await startBtn.click();
         await page.waitForTimeout(800);
-        const nameInput = page.locator('input[type="text"]').first();
-        if (await nameInput.isVisible()) {
-          await nameInput.fill('SolariHost');
-          await page.getByRole('button', { name: /join/i }).first().click();
-          await page.waitForTimeout(500);
-          const addBot = page.getByRole('button', { name: /add bot/i }).first();
-          if (await addBot.isVisible()) {
-            await addBot.click();
-            await page.waitForTimeout(400);
-          }
-          const startBtn = page.getByRole('button', { name: /start/i }).first();
-          if (await startBtn.isVisible()) {
-            await startBtn.click();
-            gameStarted = true;
-          }
-        }
+        gameStarted = true;
+      } catch (err) {
+        console.warn(`[tv:vulkan-solari] failed to start game via phone: ${err.message}`);
       } finally {
         await ctx.close();
       }
       let exitInfo = null;
       try {
-        exitInfo = await tv.waitExit(45000);
+        exitInfo = await tv.waitExit(60000);
       } catch (err) {
         exitInfo = { error: err.message };
       }

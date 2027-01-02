@@ -82,6 +82,13 @@ pub fn build_router(room: RoomController, web_dir: Option<PathBuf>) -> Router {
         .route("/api/presets", get(list_presets_handler))
         .route("/api/presets", post(create_preset_handler))
         .route("/api/presets/{id}", delete(delete_preset_handler))
+        .route(
+            "/api/avatar-photo",
+            post(upload_avatar_photo_handler)
+                .layer(DefaultBodyLimit::max(crate::room::MAX_AVATAR_PHOTO_BYTES)),
+        )
+        .route("/api/avatar-photo", delete(delete_avatar_photo_handler))
+        .route("/api/avatars/{player_id}", get(get_avatar_photo_handler))
         .route("/api/packs", get(list_packs_handler))
         .route(
             "/api/packs/import",
@@ -178,6 +185,62 @@ fn require_host_header(state: &AppState, headers: &axum::http::HeaderMap) -> Res
         )
             .into_response())
     }
+}
+
+async fn upload_avatar_photo_handler(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    body: Bytes,
+) -> Response {
+    let token = headers
+        .get("x-session-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    match state.room.set_avatar_photo_by_token(token, body.to_vec()) {
+        Ok(photo_url) => (
+            StatusCode::CREATED,
+            Json(serde_json::json!({ "photo_url": photo_url })),
+        )
+            .into_response(),
+        Err((status, error)) => (status, Json(ApiError { error })).into_response(),
+    }
+}
+
+async fn delete_avatar_photo_handler(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let token = headers
+        .get("x-session-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    match state.room.clear_avatar_photo_by_token(token) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err((status, error)) => (status, Json(ApiError { error })).into_response(),
+    }
+}
+
+async fn get_avatar_photo_handler(
+    State(state): State<AppState>,
+    Path(player_id): Path<String>,
+) -> Response {
+    let pid = platform_core::PlayerId(player_id);
+    let Some((bytes, content_type)) = state.room.read_avatar_photo(&pid) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+        ],
+        bytes,
+    )
+        .into_response()
 }
 
 async fn list_packs_handler(State(state): State<AppState>) -> impl IntoResponse {

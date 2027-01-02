@@ -10,7 +10,10 @@ pub mod rules;
 pub mod table_scene;
 
 pub use game::{GameActionError, GameEvent, GameModule, PrivateRevealEvent, RevealedCard};
-pub use ids::{AVATAR_CATALOG, AvatarId, AvatarSpec, PlayerId, PlayerRole, RoomCode, SessionToken};
+pub use ids::{
+    AVATAR_CATALOG, AvatarId, AvatarSpec, PlayerAvatar, PlayerId, PlayerRole, RoomCode,
+    SessionToken,
+};
 pub use packs::{CardKeySpec, VisualPackStrings, VisualPackSummary, VisualPackTheme};
 pub use protocol::{
     ClientMsg, EventEntry, HostCommand, MAX_ROOM_SEATS, PlayerInfo, RevealReason, RoomSnapshot,
@@ -20,4 +23,7 @@ pub use rules::{
     GameDescriptor, RuleFieldKind, RuleFieldSchema, RulePreset, RuleValue,
     validate_rules_against_schema,
 };
-pub use table_scene::{SceneCard, SceneSeat, SceneStanding, SeatCardLayout, TableSceneSpec};
+pub use table_scene::{
+    SceneAnimationHint, SceneCard, SceneSeat, SceneStanding, SceneZone, SeatCardLayout,
+    TableSceneSpec, TurnDirection,
+};

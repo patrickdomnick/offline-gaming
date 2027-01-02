@@ -333,7 +333,7 @@ impl GameModule for CaboGame {
             .copied()
             .map(|v| cabo_scene_card(v, true, None));
 
-        let seats = state
+        let seats: Vec<platform_core::SceneSeat> = state
             .players
             .iter()
             .enumerate()
@@ -462,6 +462,38 @@ impl GameModule for CaboGame {
         };
 
         let show_podium = matches!(state.phase, CaboPhase::RoundEnd | CaboPhase::GameOver);
+        let current_player_id = seats
+            .iter()
+            .find(|s| s.is_active)
+            .map(|s| s.player_id.clone());
+        let next_player_id = current_player_id.as_ref().and_then(|curr| {
+            let idx = seats.iter().position(|s| &s.player_id == curr)?;
+            (seats.len() >= 2).then(|| seats[(idx + 1) % seats.len()].player_id.clone())
+        });
+        let seats = seats
+            .into_iter()
+            .map(|mut seat| {
+                for (i, card) in seat.cards.iter_mut().enumerate() {
+                    card.slot_index = Some(i);
+                }
+                seat
+            })
+            .collect();
+        let center_cards = state
+            .drawn_card
+            .map(|v| {
+                let card = if state.drawn_from_discard {
+                    cabo_scene_card(
+                        v,
+                        true,
+                        Some(state.players[state.active_player_idx].id.clone()),
+                    )
+                } else {
+                    SceneCard::face_down(Some(state.players[state.active_player_idx].id.clone()))
+                };
+                vec![card.with_selected(true).with_highlighted(true)]
+            })
+            .unwrap_or_default();
         TableSceneSpec {
             game_id: GAME_ID.to_owned(),
             game_title: "CABO".to_owned(),
@@ -473,13 +505,17 @@ impl GameModule for CaboGame {
             deck_back_key: "back".to_owned(),
             discard_top,
             discard_count: state.discard.len(),
-            center_cards: Vec::new(),
+            center_cards,
             seats,
             standings,
             show_podium,
             can_next_round: state.phase == CaboPhase::RoundEnd,
             match_over: state.phase == CaboPhase::GameOver,
             rule_summary,
+            current_player_id,
+            next_player_id,
+            turn_direction: platform_core::TurnDirection::Clockwise,
+            ..TableSceneSpec::default()
         }
     }
 
@@ -677,10 +713,19 @@ fn apply_playing_action(
             state.drawn_from_discard = false;
             state.turn_stage = TurnStage::DecideDrawnCard;
             let name = &state.players[active_idx].name;
-            Ok(vec![GameEvent::public(
-                format!("{name} drew a card from the deck."),
-                SfxCue::CardFlip,
-            )])
+            Ok(vec![
+                GameEvent::public(
+                    format!("{name} drew a card from the deck."),
+                    SfxCue::CardFlip,
+                )
+                .with_animation(platform_core::SceneAnimationHint::MoveCard {
+                    from: platform_core::SceneZone::Deck,
+                    to: platform_core::SceneZone::Drawn,
+                    card_key: "back".to_owned(),
+                    face_up: false,
+                    count: 1,
+                }),
+            ])
         }
         (TurnStage::ChooseAction, CaboAction::DrawDiscard) => {
             let Some(card) = state.discard.pop() else {
@@ -692,10 +737,19 @@ fn apply_playing_action(
             state.drawn_from_discard = true;
             state.turn_stage = TurnStage::PlaceDiscardCard;
             let name = &state.players[active_idx].name;
-            Ok(vec![GameEvent::public(
-                format!("{name} took {card} from the discard pile."),
-                SfxCue::CardFlip,
-            )])
+            Ok(vec![
+                GameEvent::public(
+                    format!("{name} took {card} from the discard pile."),
+                    SfxCue::CardFlip,
+                )
+                .with_animation(platform_core::SceneAnimationHint::MoveCard {
+                    from: platform_core::SceneZone::Discard,
+                    to: platform_core::SceneZone::Drawn,
+                    card_key: format!("rank_{card}"),
+                    face_up: true,
+                    count: 1,
+                }),
+            ])
         }
         (TurnStage::ChooseAction, CaboAction::CallCabo) => {
             if state.cabo_caller_idx.is_some() {
@@ -889,14 +943,26 @@ fn apply_playing_action(
                 }
             }
 
-            let mut events = vec![GameEvent::public(
-                format!(
-                    "{active_name} swapped card #{} with {target_name}'s card #{}.",
-                    own_slot + 1,
-                    target_slot + 1
-                ),
-                SfxCue::CardSwap,
-            )];
+            let mut events = vec![
+                GameEvent::public(
+                    format!(
+                        "{active_name} swapped card #{} with {target_name}'s card #{}.",
+                        own_slot + 1,
+                        target_slot + 1
+                    ),
+                    SfxCue::CardSwap,
+                )
+                .with_animation(platform_core::SceneAnimationHint::SwapCards {
+                    a: platform_core::SceneZone::Hand {
+                        player_id: active_id.clone(),
+                        slot: own_slot,
+                    },
+                    b: platform_core::SceneZone::Hand {
+                        player_id: target_player.clone(),
+                        slot: target_slot,
+                    },
+                }),
+            ];
             events.extend(finish_turn(state));
             Ok(events)
         }
@@ -985,10 +1051,38 @@ fn apply_exchange(
             "a drawn card".into()
         };
         let card_word = if count == 1 { "card" } else { "matching cards" };
-        events.push(GameEvent::public(
-            format!("{active_name} exchanged {count} {card_word} ({first_val}) for {source}."),
-            SfxCue::CardSwap,
-        ));
+        events.push(
+            GameEvent::public(
+                format!("{active_name} exchanged {count} {card_word} ({first_val}) for {source}."),
+                SfxCue::CardSwap,
+            )
+            .with_animations(vec![
+                platform_core::SceneAnimationHint::MoveCard {
+                    from: platform_core::SceneZone::Hand {
+                        player_id: active_id.clone(),
+                        slot: insert_at,
+                    },
+                    to: platform_core::SceneZone::Discard,
+                    card_key: format!("rank_{first_val}"),
+                    face_up: true,
+                    count: count.min(u8::MAX as usize) as u8,
+                },
+                platform_core::SceneAnimationHint::MoveCard {
+                    from: platform_core::SceneZone::Drawn,
+                    to: platform_core::SceneZone::Hand {
+                        player_id: active_id.clone(),
+                        slot: insert_at,
+                    },
+                    card_key: if from_discard {
+                        format!("rank_{new_card_value}")
+                    } else {
+                        "back".to_owned()
+                    },
+                    face_up: from_discard,
+                    count: 1,
+                },
+            ]),
+        );
     } else {
         // Mismatch: slid cards return face-up; drawn card appends to end (face-down for deck, face-up for discard).
         for &idx in &sorted {

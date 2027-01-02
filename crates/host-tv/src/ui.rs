@@ -16,6 +16,8 @@ use platform_core::{
 #[derive(Resource, Default)]
 pub struct TvUiState {
     pub show_rules: bool,
+    pub show_settings: bool,
+    pub combine_source: Option<PlayerId>,
 }
 
 /// Interactive button actions handled via Bevy 0.20 pointer click observers.
@@ -24,11 +26,60 @@ pub enum TvButtonAction {
     StartGame,
     AddBot,
     RemoveBot(PlayerId),
+    KickPlayer(PlayerId),
+    ReplaceWithBot(PlayerId),
+    StartCombine(PlayerId),
+    ConfirmCombine {
+        primary: PlayerId,
+        secondary: PlayerId,
+    },
+    CancelCombine,
     NextRound,
     ReturnToLobby,
     CycleGraphics,
     ToggleRules,
+    ToggleSettings,
+    ToggleMasterMute,
+    ToggleShadows,
+    ToggleCameraFollow,
+    ToggleReducedMotion,
+    ToggleNarrator,
+    SfxVolDown,
+    SfxVolUp,
+    AmbVolDown,
+    AmbVolUp,
+    TestSound,
+    SelectGame(String),
+    ClearSelectedGame,
 }
+
+#[derive(Component)]
+pub struct SettingsModalRoot;
+#[derive(Component)]
+pub struct SettingsGraphicsText;
+#[derive(Component)]
+pub struct SettingsAudioText;
+#[derive(Component)]
+pub struct SettingsControllersText;
+
+#[derive(Component)]
+pub struct ControllerHudRoot;
+#[derive(Component)]
+pub struct ControllerHudText;
+#[derive(Component)]
+pub struct FooterShortcutsText;
+#[derive(Component)]
+pub struct LobbyAddBotBtnText;
+#[derive(Component)]
+pub struct LobbyStartBtnText;
+#[derive(Component)]
+pub struct TopRulesBtnText;
+#[derive(Component)]
+pub struct TopSettingsBtnText;
+#[derive(Component)]
+pub struct TopLobbyBtnText;
+#[derive(Component)]
+pub struct LobbyGamePickerContainer;
 
 #[derive(Component)]
 pub struct TopBrandText;
@@ -216,7 +267,15 @@ pub fn setup_tv_ui(mut commands: Commands) {
                         BTN_SECONDARY,
                         Color::srgba(0.6, 0.65, 0.85, 0.45),
                         TvButtonAction::ToggleRules,
-                        None::<()>,
+                        Some(TopRulesBtnText),
+                    );
+                    spawn_button(
+                        controls,
+                        "SETTINGS [S]",
+                        BTN_SECONDARY,
+                        CYAN_BORDER,
+                        TvButtonAction::ToggleSettings,
+                        Some(TopSettingsBtnText),
                     );
                     controls
                         .spawn((
@@ -233,7 +292,7 @@ pub fn setup_tv_ui(mut commands: Commands) {
                                 BTN_DANGER,
                                 MAGENTA_BORDER,
                                 TvButtonAction::ReturnToLobby,
-                                None::<()>,
+                                Some(TopLobbyBtnText),
                             );
                         });
                 });
@@ -394,9 +453,21 @@ pub fn setup_tv_ui(mut commands: Commands) {
                         card.spawn((
                             Node {
                                 width: Val::Percent(100.0),
+                                flex_direction: FlexDirection::Row,
+                                flex_wrap: FlexWrap::Wrap,
+                                column_gap: Val::Px(6.0),
+                                row_gap: Val::Px(6.0),
+                                ..default()
+                            },
+                            LobbyGamePickerContainer,
+                        ));
+
+                        card.spawn((
+                            Node {
+                                width: Val::Percent(100.0),
                                 flex_direction: FlexDirection::Column,
                                 row_gap: Val::Px(6.0),
-                                min_height: Val::Px(140.0),
+                                min_height: Val::Px(120.0),
                                 ..default()
                             },
                             LobbyRosterContainer,
@@ -450,7 +521,7 @@ pub fn setup_tv_ui(mut commands: Commands) {
                                     BTN_SECONDARY,
                                     CYAN_BORDER,
                                     TvButtonAction::AddBot,
-                                    None::<()>,
+                                    Some(LobbyAddBotBtnText),
                                 );
                                 spawn_button(
                                     row,
@@ -458,7 +529,7 @@ pub fn setup_tv_ui(mut commands: Commands) {
                                     BTN_PRIMARY,
                                     GOLD_ACCENT,
                                     TvButtonAction::StartGame,
-                                    None::<()>,
+                                    Some(LobbyStartBtnText),
                                 );
                             });
                     });
@@ -725,6 +796,30 @@ pub fn setup_tv_ui(mut commands: Commands) {
                 ));
             });
 
+            // === LIVE CONTROLLER DETECTION & BUTTON FEEDBACK BADGE ===
+            root.spawn((
+                Node {
+                    align_self: AlignSelf::FlexEnd,
+                    padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
+                    margin: UiRect::bottom(Val::Px(6.0)),
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::px(999.0, 999.0, 999.0, 999.0),
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(PANEL_BG_DARK),
+                BorderColor::all(CYAN_BORDER),
+                ControllerHudRoot,
+            ))
+            .with_children(|pad_pill| {
+                pad_pill.spawn((
+                    Text::new("CONTROLLER READY"),
+                    TextFont::from_font_size(12.0),
+                    TextColor(TEXT_PRIMARY),
+                    ControllerHudText,
+                ));
+            });
+
             // === BOTTOM KEY-HINT BAR ===
             root.spawn((
                 Node {
@@ -738,11 +833,119 @@ pub fn setup_tv_ui(mut commands: Commands) {
             .with_children(|footer| {
                 footer.spawn((
                     Text::new(
-                        "[Enter] Start   [B] Add Bot   [N] Next Round   [Esc] Lobby   [F2] Graphics   [R] Rules   [F11] Fullscreen",
+                        "[Enter] Start   [B] Add Bot   [N] Next Round   [Esc] Lobby   [F2] Graphics   [R] Rules   [S] Settings   [F11] Fullscreen",
                     ),
                     TextFont::from_font_size(12.0),
                     TextColor(TEXT_MUTED),
+                    FooterShortcutsText,
                 ));
+            });
+
+            // === GLOBAL SETTINGS MODAL ===
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.0),
+                    right: Val::Px(0.0),
+                    top: Val::Px(0.0),
+                    bottom: Val::Px(0.0),
+                    display: Display::None,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.02, 0.02, 0.06, 0.72)),
+                ZIndex(20),
+                SettingsModalRoot,
+            ))
+            .with_children(|backdrop| {
+                backdrop
+                    .spawn((
+                        Node {
+                            width: Val::Px(540.0),
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(12.0),
+                            padding: UiRect::all(Val::Px(22.0)),
+                            border: UiRect::all(Val::Px(2.0)),
+                            border_radius: BorderRadius::px(16.0, 16.0, 16.0, 16.0),
+                            ..default()
+                        },
+                        BackgroundColor(PANEL_BG_DARK),
+                        BorderColor::all(CYAN_BORDER),
+                    ))
+                    .with_children(|card| {
+                        card.spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::SpaceBetween,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        })
+                        .with_children(|hdr| {
+                            hdr.spawn((
+                                Text::new("STUDIO SETTINGS"),
+                                TextFont::from_font_size(20.0),
+                                TextColor(TEXT_PRIMARY),
+                            ));
+                            spawn_button(
+                                hdr,
+                                "DONE [S]",
+                                BTN_PRIMARY,
+                                CYAN_BORDER,
+                                TvButtonAction::ToggleSettings,
+                                None::<()>,
+                            );
+                        });
+
+                        card.spawn((
+                            Text::new("Graphics: High"),
+                            TextFont::from_font_size(14.0),
+                            TextColor(TEXT_MUTED),
+                            SettingsGraphicsText,
+                        ));
+                        card.spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            flex_wrap: FlexWrap::Wrap,
+                            column_gap: Val::Px(8.0),
+                            row_gap: Val::Px(8.0),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            spawn_button(row, "CYCLE TIER", BTN_SECONDARY, CYAN_BORDER, TvButtonAction::CycleGraphics, None::<()>);
+                            spawn_button(row, "SHADOWS", BTN_SECONDARY, CYAN_BORDER, TvButtonAction::ToggleShadows, None::<()>);
+                            spawn_button(row, "CAM FOLLOW", BTN_SECONDARY, CYAN_BORDER, TvButtonAction::ToggleCameraFollow, None::<()>);
+                            spawn_button(row, "REDUCED MOTION", BTN_SECONDARY, CYAN_BORDER, TvButtonAction::ToggleReducedMotion, None::<()>);
+                        });
+
+                        card.spawn((
+                            Text::new("Audio: SFX 85% | Ambience 25% | Narrator ON"),
+                            TextFont::from_font_size(14.0),
+                            TextColor(TEXT_MUTED),
+                            SettingsAudioText,
+                        ));
+                        card.spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            flex_wrap: FlexWrap::Wrap,
+                            column_gap: Val::Px(8.0),
+                            row_gap: Val::Px(8.0),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            spawn_button(row, "MUTE ALL", BTN_DANGER, MAGENTA_BORDER, TvButtonAction::ToggleMasterMute, None::<()>);
+                            spawn_button(row, "SFX -", BTN_SECONDARY, CYAN_BORDER, TvButtonAction::SfxVolDown, None::<()>);
+                            spawn_button(row, "SFX +", BTN_SECONDARY, CYAN_BORDER, TvButtonAction::SfxVolUp, None::<()>);
+                            spawn_button(row, "AMB -", BTN_SECONDARY, CYAN_BORDER, TvButtonAction::AmbVolDown, None::<()>);
+                            spawn_button(row, "AMB +", BTN_SECONDARY, CYAN_BORDER, TvButtonAction::AmbVolUp, None::<()>);
+                            spawn_button(row, "NARRATOR", BTN_SECONDARY, CYAN_BORDER, TvButtonAction::ToggleNarrator, None::<()>);
+                            spawn_button(row, "TEST SFX", BTN_PRIMARY, CYAN_BORDER, TvButtonAction::TestSound, None::<()>);
+                        });
+
+                        card.spawn((
+                            Text::new("Controllers: None detected"),
+                            TextFont::from_font_size(14.0),
+                            TextColor(GOLD_ACCENT),
+                            SettingsControllersText,
+                        ));
+                    });
             });
         });
 }
@@ -764,6 +967,9 @@ pub fn handle_tv_shortcuts(
     }
     if keys.just_pressed(KeyCode::KeyR) {
         ui_state.show_rules = !ui_state.show_rules;
+    }
+    if keys.just_pressed(KeyCode::KeyS) {
+        ui_state.show_settings = !ui_state.show_settings;
     }
     if keys.just_pressed(KeyCode::F11)
         && let Ok(mut window) = window_q.single_mut()
@@ -791,8 +997,281 @@ pub fn handle_tv_shortcuts(
     if can_next_round && keys.just_pressed(KeyCode::KeyN) {
         send_cmd(&bridge, HostCommand::NextRound);
     }
-    if !in_lobby && keys.just_pressed(KeyCode::Escape) {
-        send_cmd(&bridge, HostCommand::ReturnToLobby);
+    if keys.just_pressed(KeyCode::Escape) {
+        if ui_state.show_settings {
+            ui_state.show_settings = false;
+        } else if ui_state.show_rules {
+            ui_state.show_rules = false;
+        } else if !in_lobby {
+            send_cmd(&bridge, HostCommand::ReturnToLobby);
+        }
+    }
+}
+
+/// Applies gamepad navigation messages to TV UI modals and lobby/round commands.
+pub fn handle_gamepad_ui_actions(
+    mut reader: MessageReader<crate::gamepad::TvUiActionMessage>,
+    tv_state: Res<LatestTvState>,
+    bridge: Res<ServerBridge>,
+    mut graphics: ResMut<GraphicsSettings>,
+    mut ui_state: ResMut<TvUiState>,
+) {
+    use crate::gamepad::TvUiActionMessage;
+    for action in reader.read() {
+        match action {
+            TvUiActionMessage::ToggleSettings => {
+                ui_state.show_settings = !ui_state.show_settings;
+            }
+            TvUiActionMessage::ToggleRules => {
+                ui_state.show_rules = !ui_state.show_rules;
+            }
+            TvUiActionMessage::CycleGraphics => {
+                graphics.cycle_tier();
+            }
+            TvUiActionMessage::AddBot => {
+                if tv_state.table_scene().is_none() {
+                    send_cmd(&bridge, HostCommand::AddBot { name: None });
+                }
+            }
+            TvUiActionMessage::Back => {
+                if ui_state.show_settings {
+                    ui_state.show_settings = false;
+                } else if ui_state.show_rules {
+                    ui_state.show_rules = false;
+                } else if ui_state.combine_source.is_some() {
+                    ui_state.combine_source = None;
+                } else if tv_state.table_scene().is_some() {
+                    send_cmd(&bridge, HostCommand::ReturnToLobby);
+                }
+            }
+            TvUiActionMessage::Confirm | TvUiActionMessage::StartOrNext => {
+                if let Some(scene) = tv_state.table_scene() {
+                    if scene.can_next_round {
+                        send_cmd(&bridge, HostCommand::NextRound);
+                    }
+                } else if tv_state.selected_game_id().is_some() {
+                    send_cmd(&bridge, HostCommand::StartGame);
+                }
+            }
+            TvUiActionMessage::PrevTab | TvUiActionMessage::NextTab => {
+                if tv_state.table_scene().is_none()
+                    && let Some(snap) = tv_state.snapshot.as_ref()
+                    && !snap.game_catalog.is_empty()
+                {
+                    let len = snap.game_catalog.len();
+                    let curr_idx = snap
+                        .room
+                        .selected_game_id
+                        .as_deref()
+                        .and_then(|gid| snap.game_catalog.iter().position(|g| g.id == gid));
+                    let next_idx = match (curr_idx, action) {
+                        (None, _) => 0,
+                        (Some(i), TvUiActionMessage::NextTab) => (i + 1) % len,
+                        (Some(i), TvUiActionMessage::PrevTab) => (i + len - 1) % len,
+                        _ => 0,
+                    };
+                    send_cmd(
+                        &bridge,
+                        HostCommand::SelectGame {
+                            game_id: snap.game_catalog[next_idx].id.clone(),
+                        },
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Shows live controller connection status, pressed button badges, and switches prompt hints.
+#[allow(clippy::type_complexity)]
+pub fn sync_tv_controller_ui(
+    gamepad_status: Res<crate::gamepad::GamepadStatus>,
+    graphics: Res<GraphicsSettings>,
+    mut pill_q: Query<
+        (&mut Node, &mut BorderColor, &mut BackgroundColor),
+        (
+            With<ControllerHudRoot>,
+            Without<ControllerHudText>,
+            Without<FooterShortcutsText>,
+            Without<LobbyAddBotBtnText>,
+            Without<LobbyStartBtnText>,
+            Without<TopRulesBtnText>,
+            Without<TopSettingsBtnText>,
+            Without<TopLobbyBtnText>,
+        ),
+    >,
+    mut texts: ParamSet<(
+        Query<&mut Text, With<ControllerHudText>>,
+        Query<&mut Text, With<FooterShortcutsText>>,
+        Query<&mut Text, With<LobbyAddBotBtnText>>,
+        Query<&mut Text, With<LobbyStartBtnText>>,
+        Query<&mut Text, With<TopRulesBtnText>>,
+        Query<&mut Text, With<TopSettingsBtnText>>,
+        Query<&mut Text, With<TopLobbyBtnText>>,
+    )>,
+) {
+    let connected = !gamepad_status.connected_names.is_empty();
+    let flashing =
+        gamepad_status.last_press_flash_s > 0.0 || !gamepad_status.pressed_badges.is_empty();
+
+    if let Ok((mut node, mut border, mut bg)) = pill_q.single_mut() {
+        node.display = if connected {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if flashing {
+            *border = BorderColor::all(GOLD_ACCENT);
+            bg.0 = Color::srgba(0.32, 0.08, 0.30, 0.94);
+        } else {
+            *border = BorderColor::all(CYAN_BORDER);
+            bg.0 = PANEL_BG_DARK;
+        }
+    }
+
+    if connected && let Ok(mut t) = texts.p0().single_mut() {
+        let name = gamepad_status
+            .connected_names
+            .first()
+            .map(String::as_str)
+            .unwrap_or("Controller");
+        if !gamepad_status.pressed_badges.is_empty() {
+            t.0 = format!(
+                "PAD: {}  |  PRESSED: {}",
+                name,
+                gamepad_status.pressed_badges.join(" ")
+            );
+        } else if flashing && let Some(last) = gamepad_status.last_action_label.as_deref() {
+            t.0 = format!("PAD: {}  |  LAST: {}", name, last);
+        } else {
+            t.0 = format!(
+                "PAD READY: {}  ([A]/[START] Start · [X] Bot · [Y] Settings · [LB/RB] Game)",
+                name
+            );
+        }
+    }
+
+    let use_pad = gamepad_status.active_gamepad_mode || connected;
+    if let Ok(mut t) = texts.p1().single_mut() {
+        t.0 = if use_pad {
+            "[A]/[START] Start   [X] Add Bot   [LB/RB] Game   [LT/RT] Rules   [Y] Settings   [SELECT] GFX   [B] Back".to_owned()
+        } else {
+            "[Enter] Start   [B] Add Bot   [N] Next Round   [Esc] Lobby   [F2] Graphics   [R] Rules   [S] Settings   [F11] Fullscreen".to_owned()
+        };
+    }
+    if let Ok(mut t) = texts.p2().single_mut() {
+        t.0 = if use_pad {
+            "ADD BOT [X]".to_owned()
+        } else {
+            "ADD BOT [B]".to_owned()
+        };
+    }
+    if let Ok(mut t) = texts.p3().single_mut() {
+        t.0 = if use_pad {
+            "START GAME [A]".to_owned()
+        } else {
+            "START GAME [ENTER]".to_owned()
+        };
+    }
+    if let Ok(mut t) = texts.p4().single_mut() {
+        t.0 = if use_pad {
+            "RULES [LT]".to_owned()
+        } else {
+            "RULES [R]".to_owned()
+        };
+    }
+    if let Ok(mut t) = texts.p5().single_mut() {
+        t.0 = if use_pad {
+            "SETTINGS [Y]".to_owned()
+        } else {
+            "SETTINGS [S]".to_owned()
+        };
+    }
+    if let Ok(mut t) = texts.p6().single_mut() {
+        t.0 = if use_pad {
+            "LOBBY [B]".to_owned()
+        } else {
+            "LOBBY [ESC]".to_owned()
+        };
+    }
+    let _ = graphics;
+}
+
+/// Synchronizes the global Settings modal visibility and live Graphics/Audio/Controller readouts.
+#[allow(clippy::type_complexity)]
+pub fn sync_tv_settings_ui(
+    ui_state: Res<TvUiState>,
+    graphics: Res<GraphicsSettings>,
+    settings: Res<crate::settings::HostSettings>,
+    gamepad_status: Res<crate::gamepad::GamepadStatus>,
+    mut modal_q: Query<
+        &mut Node,
+        (
+            With<SettingsModalRoot>,
+            Without<SettingsGraphicsText>,
+            Without<SettingsAudioText>,
+            Without<SettingsControllersText>,
+        ),
+    >,
+    mut texts: ParamSet<(
+        Query<&mut Text, With<SettingsGraphicsText>>,
+        Query<&mut Text, With<SettingsAudioText>>,
+        Query<&mut Text, With<SettingsControllersText>>,
+    )>,
+) {
+    if let Ok(mut node) = modal_q.single_mut() {
+        node.display = if ui_state.show_settings {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+    if !ui_state.show_settings {
+        return;
+    }
+    if let Ok(mut t) = texts.p0().single_mut() {
+        t.0 = format!(
+            "Graphics: {}  |  Shadows: {}  |  Cam Follow: {}  |  Reduced Motion: {}",
+            graphics.active_tier.short_badge(),
+            if settings.shadows_enabled {
+                "ON"
+            } else {
+                "OFF"
+            },
+            if settings.camera_follow_active {
+                "ON"
+            } else {
+                "OFF"
+            },
+            if settings.reduced_motion { "ON" } else { "OFF" },
+        );
+    }
+    if let Ok(mut t) = texts.p1().single_mut() {
+        t.0 = format!(
+            "Audio: {}  |  SFX: {}%  |  Ambience: {}%  |  Narrator: {}",
+            if settings.master_muted { "MUTED" } else { "ON" },
+            (settings.sfx_volume * 100.0).round() as i32,
+            (settings.ambience_volume * 100.0).round() as i32,
+            if settings.narrator_enabled {
+                "ON"
+            } else {
+                "OFF"
+            },
+        );
+    }
+    if let Ok(mut t) = texts.p2().single_mut() {
+        let list = if gamepad_status.connected_names.is_empty() {
+            "None detected (plug in Xbox / PlayStation / generic controller)".to_owned()
+        } else {
+            gamepad_status.connected_names.join(", ")
+        };
+        let last = gamepad_status
+            .last_action_label
+            .as_deref()
+            .map(|s| format!("  |  Last: {s}"))
+            .unwrap_or_default();
+        t.0 = format!("Controllers: {list}{last}");
     }
 }
 
@@ -901,9 +1380,11 @@ pub fn sync_tv_rules_drawer_ui(
 pub fn sync_tv_lobby_main_ui(
     mut commands: Commands,
     tv_state: Res<LatestTvState>,
+    ui_state: Res<TvUiState>,
     mut images: ResMut<Assets<Image>>,
     mut qr_cache: ResMut<QrTextureCache>,
     mut last_rev: Local<u64>,
+    mut last_combine: Local<Option<PlayerId>>,
     mut lobby_nodes: ParamSet<(
         Query<&mut Node, With<LobbyOverlayRoot>>,
         Query<&mut ImageNode, With<LobbyQrImage>>,
@@ -915,11 +1396,14 @@ pub fn sync_tv_lobby_main_ui(
         Query<&mut Text, With<LobbyErrorText>>,
     )>,
     roster_q: Query<Entity, With<LobbyRosterContainer>>,
+    picker_q: Query<Entity, With<LobbyGamePickerContainer>>,
 ) {
-    if *last_rev == tv_state.revision {
+    let combine_changed = *last_combine != ui_state.combine_source;
+    if *last_rev == tv_state.revision && !combine_changed {
         return;
     }
     *last_rev = tv_state.revision;
+    *last_combine = ui_state.combine_source.clone();
 
     let Some(snapshot) = tv_state.snapshot.as_ref() else {
         return;
@@ -972,12 +1456,49 @@ pub fn sync_tv_lobby_main_ui(
         err_t.0 = tv_state.last_error.clone().unwrap_or_default();
     }
 
+    if let Ok(picker) = picker_q.single() {
+        commands.entity(picker).despawn_children();
+        let selected_gid = snapshot.room.selected_game_id.as_deref();
+        commands.entity(picker).with_children(|row| {
+            for desc in &snapshot.game_catalog {
+                let is_sel = selected_gid == Some(desc.id.as_str());
+                let short = match desc.id.as_str() {
+                    "cabo" => "CABO",
+                    "uno" => "UNO",
+                    "flip7" => "Flip 7",
+                    "flip7-vengeance" => "Vengeance",
+                    "nope" => "NOPE!",
+                    "skyjo" => "Skyjo",
+                    "exploding-kittens" => "Kittens",
+                    "wizard" => "Wizard",
+                    other => other,
+                };
+                spawn_button(
+                    row,
+                    short,
+                    if is_sel { BTN_PRIMARY } else { BTN_SECONDARY },
+                    if is_sel {
+                        GOLD_ACCENT
+                    } else {
+                        Color::srgba(0.6, 0.65, 0.85, 0.35)
+                    },
+                    TvButtonAction::SelectGame(desc.id.clone()),
+                    None::<()>,
+                );
+            }
+        });
+    }
+
     if let Ok(container) = roster_q.single() {
         commands.entity(container).despawn_children();
+        let total_players = snapshot.room.players.len();
+        let combine_src = ui_state.combine_source.as_ref();
         commands.entity(container).with_children(|list| {
             if snapshot.room.players.is_empty() {
                 list.spawn((
-                    Text::new("Waiting for players to scan the QR code or press [B] for a bot."),
+                    Text::new(
+                        "Waiting for players to scan the QR code or press [B] / [X] for a bot.",
+                    ),
                     TextFont::from_font_size(13.0),
                     TextColor(TEXT_MUTED),
                 ));
@@ -985,6 +1506,7 @@ pub fn sync_tv_lobby_main_ui(
             for p in &snapshot.room.players {
                 let av = p.avatar.clamped();
                 let dot_color = Color::srgb_u8(av.rgb[0], av.rgb[1], av.rgb[2]);
+                let is_combine_src = combine_src == Some(&p.id);
                 let mut tag = Vec::new();
                 if p.is_host {
                     tag.push("HOST");
@@ -1008,10 +1530,16 @@ pub fn sync_tv_lobby_main_ui(
                         justify_content: JustifyContent::SpaceBetween,
                         align_items: AlignItems::Center,
                         padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                        border: UiRect::all(Val::Px(if is_combine_src { 1.5 } else { 0.0 })),
                         border_radius: BorderRadius::px(8.0, 8.0, 8.0, 8.0),
                         ..default()
                     },
                     BackgroundColor(PANEL_BG_DARK),
+                    BorderColor::all(if is_combine_src {
+                        GOLD_ACCENT
+                    } else {
+                        Color::NONE
+                    }),
                 ))
                 .with_children(|row| {
                     row.spawn((Node {
@@ -1043,16 +1571,66 @@ pub fn sync_tv_lobby_main_ui(
                                 ));
                             }
                         });
-                    if p.is_bot {
-                        spawn_button(
-                            row,
-                            "X",
-                            BTN_DANGER,
-                            Color::NONE,
-                            TvButtonAction::RemoveBot(p.id.clone()),
-                            None::<()>,
-                        );
-                    }
+                    row.spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(6.0),
+                        ..default()
+                    })
+                    .with_children(|actions| {
+                        if total_players >= 2 {
+                            if is_combine_src {
+                                spawn_button(
+                                    actions,
+                                    "CANCEL",
+                                    BTN_SECONDARY,
+                                    GOLD_ACCENT,
+                                    TvButtonAction::CancelCombine,
+                                    None::<()>,
+                                );
+                            } else if let Some(src_id) = combine_src {
+                                spawn_button(
+                                    actions,
+                                    "MERGE",
+                                    BTN_PRIMARY,
+                                    GOLD_ACCENT,
+                                    TvButtonAction::ConfirmCombine {
+                                        primary: p.id.clone(),
+                                        secondary: src_id.clone(),
+                                    },
+                                    None::<()>,
+                                );
+                            } else {
+                                spawn_button(
+                                    actions,
+                                    "COMBINE",
+                                    BTN_SECONDARY,
+                                    CYAN_BORDER,
+                                    TvButtonAction::StartCombine(p.id.clone()),
+                                    None::<()>,
+                                );
+                            }
+                        }
+                        if p.is_bot {
+                            spawn_button(
+                                actions,
+                                "X",
+                                BTN_DANGER,
+                                Color::NONE,
+                                TvButtonAction::RemoveBot(p.id.clone()),
+                                None::<()>,
+                            );
+                        } else {
+                            spawn_button(
+                                actions,
+                                "X",
+                                BTN_DANGER,
+                                Color::NONE,
+                                TvButtonAction::KickPlayer(p.id.clone()),
+                                None::<()>,
+                            );
+                        }
+                    });
                 });
             }
         });
@@ -1194,13 +1772,32 @@ pub fn sync_tv_hud_ui(
         );
     }
     if let Ok(mut stage_t) = hud_nodes.p4().single_mut() {
-        stage_t.0 = format!("{}  |  {}", scene.round_label, scene.phase_label);
+        let curr_name = scene
+            .current_player_id
+            .as_ref()
+            .and_then(|id| scene.seats.iter().find(|s| &s.player_id == id))
+            .map(|s| s.name.as_str())
+            .unwrap_or("-");
+        let next_name = scene
+            .next_player_id
+            .as_ref()
+            .and_then(|id| scene.seats.iter().find(|s| &s.player_id == id))
+            .map(|s| s.name.as_str())
+            .unwrap_or("-");
+        let dir = match scene.turn_direction {
+            platform_core::TurnDirection::Clockwise => "CW",
+            platform_core::TurnDirection::CounterClockwise => "CCW",
+        };
+        stage_t.0 = format!(
+            "{}  |  TURN: {}  |  NEXT: {}  |  {}",
+            scene.round_label, curr_name, next_name, dir
+        );
     }
     if let Ok(mut feed_t) = hud_nodes.p5().single_mut() {
-        feed_t.0 = snapshot
-            .recent_events
-            .last()
-            .map(|ev| ev.summary.clone())
+        feed_t.0 = scene
+            .last_move_summary
+            .clone()
+            .or_else(|| snapshot.recent_events.last().map(|ev| ev.summary.clone()))
             .unwrap_or_else(|| "Match in progress".to_owned());
     }
 
@@ -1532,7 +2129,9 @@ fn spawn_button(
               action_q: Query<&TvButtonAction>,
               bridge: Res<ServerBridge>,
               mut graphics: ResMut<GraphicsSettings>,
-              mut ui_state: ResMut<TvUiState>| {
+              mut ui_state: ResMut<TvUiState>,
+              mut settings: ResMut<crate::settings::HostSettings>,
+              mut sfx_writer: MessageWriter<crate::bridge::SfxCueMessage>| {
             let target = _click.event_target();
             if let Ok(act) = action_q.get(target) {
                 match act {
@@ -1544,10 +2143,98 @@ fn spawn_button(
                             bot_id: bot_id.clone(),
                         },
                     ),
+                    TvButtonAction::KickPlayer(player_id) => {
+                        if ui_state.combine_source.as_ref() == Some(player_id) {
+                            ui_state.combine_source = None;
+                        }
+                        send_cmd(
+                            &bridge,
+                            HostCommand::KickPlayer {
+                                target_player_id: player_id.clone(),
+                            },
+                        );
+                    }
+                    TvButtonAction::ReplaceWithBot(player_id) => send_cmd(
+                        &bridge,
+                        HostCommand::ReplaceWithBot {
+                            target_player_id: player_id.clone(),
+                        },
+                    ),
+                    TvButtonAction::StartCombine(player_id) => {
+                        ui_state.combine_source = Some(player_id.clone());
+                    }
+                    TvButtonAction::ConfirmCombine { primary, secondary } => {
+                        ui_state.combine_source = None;
+                        send_cmd(
+                            &bridge,
+                            HostCommand::CombinePlayers {
+                                primary_player_id: primary.clone(),
+                                secondary_player_id: secondary.clone(),
+                            },
+                        );
+                    }
+                    TvButtonAction::CancelCombine => {
+                        ui_state.combine_source = None;
+                    }
                     TvButtonAction::NextRound => send_cmd(&bridge, HostCommand::NextRound),
                     TvButtonAction::ReturnToLobby => send_cmd(&bridge, HostCommand::ReturnToLobby),
                     TvButtonAction::CycleGraphics => graphics.cycle_tier(),
                     TvButtonAction::ToggleRules => ui_state.show_rules = !ui_state.show_rules,
+                    TvButtonAction::ToggleSettings => {
+                        ui_state.show_settings = !ui_state.show_settings;
+                    }
+                    TvButtonAction::ToggleMasterMute => {
+                        settings.master_muted = !settings.master_muted;
+                        settings.save();
+                    }
+                    TvButtonAction::ToggleShadows => {
+                        settings.shadows_enabled = !settings.shadows_enabled;
+                        settings.save();
+                    }
+                    TvButtonAction::ToggleCameraFollow => {
+                        settings.camera_follow_active = !settings.camera_follow_active;
+                        settings.save();
+                    }
+                    TvButtonAction::ToggleReducedMotion => {
+                        settings.reduced_motion = !settings.reduced_motion;
+                        settings.save();
+                    }
+                    TvButtonAction::ToggleNarrator => {
+                        settings.narrator_enabled = !settings.narrator_enabled;
+                        settings.save();
+                    }
+                    TvButtonAction::SfxVolDown => {
+                        settings.sfx_volume = (settings.sfx_volume - 0.1).max(0.0);
+                        settings.save();
+                    }
+                    TvButtonAction::SfxVolUp => {
+                        settings.sfx_volume = (settings.sfx_volume + 0.1).min(1.0);
+                        settings.save();
+                    }
+                    TvButtonAction::AmbVolDown => {
+                        settings.ambience_volume = (settings.ambience_volume - 0.1).max(0.0);
+                        settings.save();
+                    }
+                    TvButtonAction::AmbVolUp => {
+                        settings.ambience_volume = (settings.ambience_volume + 0.1).min(1.0);
+                        settings.save();
+                    }
+                    TvButtonAction::TestSound => {
+                        sfx_writer.write(crate::bridge::SfxCueMessage(
+                            platform_core::SfxCue::AbilityTrigger,
+                        ));
+                    }
+                    TvButtonAction::SelectGame(gid) => {
+                        send_cmd(
+                            &bridge,
+                            HostCommand::SelectGame {
+                                game_id: gid.clone(),
+                            },
+                        );
+                    }
+                    TvButtonAction::ClearSelectedGame => {
+                        send_cmd(&bridge, HostCommand::ClearSelectedGame);
+                    }
                 }
             }
         },
@@ -1660,9 +2347,10 @@ fn format_lobby_rules_summary(
         .filter(|s| !s.trim().is_empty())
         .or_else(|| {
             snapshot
-                .game_catalog
-                .iter()
-                .find(|g| g.id == snapshot.room.selected_game_id)
+                .room
+                .selected_game_id
+                .as_deref()
+                .and_then(|gid| snapshot.game_catalog.iter().find(|g| g.id == gid))
                 .map(|g| g.tagline.as_str())
         });
 
@@ -1688,10 +2376,8 @@ fn format_rules_drawer(
     active_pack: Option<&VisualPackSummary>,
 ) -> String {
     let mut lines = Vec::new();
-    if let Some(desc) = snapshot
-        .game_catalog
-        .iter()
-        .find(|g| g.id == snapshot.room.selected_game_id)
+    if let Some(gid) = snapshot.room.selected_game_id.as_deref()
+        && let Some(desc) = snapshot.game_catalog.iter().find(|g| g.id == gid)
     {
         let tagline = active_pack
             .and_then(|p| p.strings.as_ref())

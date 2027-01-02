@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Releases and changelog entries are automated with [Release Please](https://github.com/googleapis/release-please-action).
 
+## [0.4.0](https://github.com/patrickdomnick/offline-gaming/compare/v0.3.1...v0.4.0) (2027-01-02)
+
+
+### Features
+
+* **studio:** add Studio Main Menu with no preselected game, per-game visual design languages, collapsed Visual Packs drawer, and current-game-only house rules
+* **avatar:** expand PlayLink character customizer (head shapes, colors, caps, eyes, glasses, hair) and add selfie photo upload API (`/api/avatar-photo`)
+* **host-tv:** add global `HostSettings`, multi-channel audio controls (SFX, ambience, narrator, mute), and live gamepad detection/HUD with button prompts and unmapped HID fallback
+* **room,ui:** add host player management to remove humans/bots (`KickPlayer`/`RemoveBot`) and combine/merge lobby seats (`CombinePlayers` with multi-socket WebSocket rebinding) on both native TV host and host phone, plus clickable 8-game TV lobby picker
+* **tv:** add Catan-style HUD, UNO-style turn ring, card animations, and zoomed card-focused Bevy 3D camera
+
+### Bug Fixes
+
+* **host-tv:** fix Vulkan Solari path-tracing `STORAGE_BINDING` / `Msaa::Off` camera configuration and `Torus::new(inner, outer)` ring geometry
+* **e2e:** eliminate flaky TOCTOU image-load race in `tests/e2e/all-games-and-mods-e2e.spec.mjs` (`testVisualPackLifecycle`)
+
+### Dependencies
+
+* upgrade `rand` (`0.8` -> `0.10`) and `rand_chacha` (`0.3` -> `0.10`) across all 8 game crates and server
+* remove unused `getrandom` dependency from `client-web`
+* update lockfile (`anyhow` `1.0.107`, `thiserror` `2.0.32`)
+
 ## [0.3.1](https://github.com/patrickdomnick/offline-gaming/compare/v0.3.0...v0.3.1) (2027-01-02)
 
 

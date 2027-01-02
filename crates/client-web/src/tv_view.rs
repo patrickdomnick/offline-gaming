@@ -1,6 +1,7 @@
 use crate::components::{
-    AvatarChip, CardBack, CardFace, ConnectionBadge, EventTicker, MuteButton, RoundSummaryCard,
-    RulesSummaryChips, ScoreboardList, ability_name,
+    CardBack, CardFace, CharacterAvatar, ConnectionBadge, EventTicker, GlobalSettingsModal,
+    MuteButton, RoundSummaryCard, RulesSummaryChips, ScoreboardList, SettingsButton, TvPlayerHud,
+    ability_name,
 };
 use crate::games::render_game_tv;
 use crate::packs::{apply_pack_theme, has_custom_title, localized_title};
@@ -17,12 +18,30 @@ enum TvMode {
     LoadingStage,
 }
 
+fn set_tv_game_theme(game_id: Option<&str>) {
+    if let Some(root) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.document_element())
+    {
+        match game_id {
+            Some(gid) => {
+                let _ = root.set_attribute("data-game-theme", gid);
+            }
+            None => {
+                let _ = root.remove_attribute("data-game-theme");
+            }
+        }
+    }
+}
+
 #[component]
 pub fn TvView() -> impl IntoView {
     let state = expect_context::<AppState>();
 
-    // Apply Visual Pack theme reactively whenever active pack or installed packs change.
+    // Apply per-game design language + Visual Pack overrides reactively.
     Effect::new(move |_| {
+        let gid = state.room.get().and_then(|r| r.selected_game_id);
+        set_tv_game_theme(gid.as_deref());
         let pack = state.active_pack();
         apply_pack_theme(pack.as_ref());
     });
@@ -34,7 +53,10 @@ pub fn TvView() -> impl IntoView {
         match room.status {
             RoomStatus::Lobby => TvMode::Lobby,
             RoomStatus::Playing | RoomStatus::GameOver => {
-                if room.selected_game_id == game_cabo::GAME_ID {
+                let Some(selected_id) = room.selected_game_id.as_deref() else {
+                    return TvMode::Lobby;
+                };
+                if selected_id == game_cabo::GAME_ID {
                     if state.cabo_tv_view.get().is_some() {
                         TvMode::Stage
                     } else {
@@ -43,7 +65,7 @@ pub fn TvView() -> impl IntoView {
                 } else if state
                     .active_game_state
                     .get()
-                    .is_some_and(|(gid, _)| gid == room.selected_game_id)
+                    .is_some_and(|(gid, _)| gid == selected_id)
                 {
                     TvMode::Stage
                 } else {
@@ -54,7 +76,7 @@ pub fn TvView() -> impl IntoView {
     });
 
     view! {
-        <div class="tv-shell">
+        <div class=move || if state.reduced_motion.get() { "tv-shell reduced-motion" } else { "tv-shell" }>
             {move || match mode.get() {
                 TvMode::Connecting => view! {
                     <div class="tv-boot-card">
@@ -70,14 +92,19 @@ pub fn TvView() -> impl IntoView {
                         let selected_id = state
                             .room
                             .get()
-                            .map(|r| r.selected_game_id)
-                            .unwrap_or_else(|| game_cabo::GAME_ID.to_owned());
+                            .and_then(|r| r.selected_game_id)
+                            .unwrap_or_default();
                         if selected_id == game_cabo::GAME_ID {
                             view! { <TvCaboStage /> }.into_any()
                         } else if let Some((gid, view_json)) = state.active_game_state.get()
                             && gid == selected_id
                         {
-                            render_game_tv(state, &gid, view_json)
+                            view! {
+                                <div class="tv-hud-wrapper">
+                                    <TvPlayerHud />
+                                    {render_game_tv(state, &gid, view_json)}
+                                </div>
+                            }.into_any()
                         } else {
                             view! {
                                 <div class="tv-boot-card">
@@ -93,6 +120,7 @@ pub fn TvView() -> impl IntoView {
                     </div>
                 }.into_any(),
             }}
+            <GlobalSettingsModal />
         </div>
     }
 }
@@ -113,18 +141,12 @@ fn TvLobbyView() -> impl IntoView {
     let mdns = move || state.mdns_url.get();
 
     let game_pill_info = move || {
-        let desc = state.active_game_descriptor();
-        let gid = desc
-            .as_ref()
-            .map(|d| d.id.as_str())
-            .unwrap_or(game_cabo::GAME_ID);
-        let fallback = desc
-            .as_ref()
-            .map(|d| d.name.as_str())
-            .unwrap_or("CABO · 2ND EDITION");
-        let pack = state.active_pack_for(gid);
+        let Some(desc) = state.active_game_descriptor() else {
+            return ("CHOOSE A GAME".to_owned(), false);
+        };
+        let pack = state.active_pack_for(&desc.id);
         (
-            localized_title(pack.as_ref(), fallback),
+            localized_title(pack.as_ref(), &desc.name),
             has_custom_title(pack.as_ref()),
         )
     };
@@ -149,6 +171,7 @@ fn TvLobbyView() -> impl IntoView {
                         )}
                     </span>
                     <ConnectionBadge />
+                    <SettingsButton />
                     <MuteButton />
                 </div>
             </header>
@@ -167,13 +190,31 @@ fn TvLobbyView() -> impl IntoView {
                 </aside>
 
                 <div class="tv-stage-right">
-                    <div class="tv-rules-banner">
-                        <div class="tv-section-label">"ACTIVE HOUSE RULES"</div>
-                        {move || {
-                            let rules = state.room.get().map(|r| r.active_rules).unwrap_or_default();
-                            view! { <RulesSummaryChips rules=rules /> }
-                        }}
-                    </div>
+                    {move || {
+                        let room = state.room.get();
+                        let has_game = room.as_ref().and_then(|r| r.selected_game_id.as_ref()).is_some();
+                        if has_game {
+                            let rules = room.map(|r| r.active_rules).unwrap_or_default();
+                            view! {
+                                <div class="tv-rules-banner">
+                                    <div class="tv-section-label">"ACTIVE HOUSE RULES"</div>
+                                    <RulesSummaryChips rules=rules />
+                                </div>
+                            }.into_any()
+                        } else {
+                            let catalog = state.game_catalog.get();
+                            view! {
+                                <div class="tv-rules-banner">
+                                    <div class="tv-section-label">"8 PARTY GAMES READY — PICK ONE ON THE HOST PHONE"</div>
+                                    <div class="tv-catalog-strip">
+                                        {catalog.into_iter().map(|d| view! {
+                                            <span class="rule-chip">{d.name}</span>
+                                        }).collect_view()}
+                                    </div>
+                                </div>
+                            }.into_any()
+                        }
+                    }}
 
                     <div class="tv-roster-panel">
                         {move || {
@@ -194,11 +235,10 @@ fn TvLobbyView() -> impl IntoView {
                                     view! {
                                         <div class="tv-players-grid">
                                             {players.into_iter().map(|p| {
-                                                let spec = p.avatar.clamped();
-                                                let card_style = format!("--seat-color: {};", spec.color_hex);
+                                                let card_style = format!("--seat-color: {};", p.avatar_profile.base_color);
                                                 view! {
                                                     <div class="tv-player-card" style=card_style>
-                                                        <AvatarChip avatar=p.avatar size_class="avatar-lg" />
+                                                        <CharacterAvatar avatar=p.avatar profile=Some(p.avatar_profile) size_class="avatar-lg" name_label=Some(p.name.clone()) />
                                                         <div class="tv-player-name">{p.name}</div>
                                                         <div class="tv-player-badges">
                                                             {p.is_host.then(|| view! { <span class="badge-host">"HOST"</span> })}
@@ -245,6 +285,7 @@ fn TvCaboStage() -> impl IntoView {
                 .as_ref()
                 .map(|r| r.room_code.as_str().to_owned())
                 .unwrap_or_default();
+            let room_players = room.as_ref().map(|r| r.players.clone()).unwrap_or_default();
             let active_rules = room.map(|r| r.active_rules).unwrap_or_default();
             let pack = state.active_pack_for(game_cabo::GAME_ID);
             let cabo_title = localized_title(pack.as_ref(), "CABO");
@@ -301,9 +342,12 @@ fn TvCaboStage() -> impl IntoView {
                         <div class="tv-top-right">
                             <span class="tv-room-badge">{format!("ROOM {room_code}")}</span>
                             <ConnectionBadge />
+                            <SettingsButton />
                             <MuteButton />
                         </div>
                     </header>
+
+                    <TvPlayerHud />
 
                     {cabo_caller_name.filter(|_| view.phase == CaboPhase::Playing).map(|cname| {
                         let left = view.turns_remaining_after_cabo.unwrap_or(0);
@@ -313,8 +357,6 @@ fn TvCaboStage() -> impl IntoView {
                             </div>
                         }
                     })}
-
-                    <EventTicker />
 
                     {if matches!(view.phase, CaboPhase::RoundEnd | CaboPhase::GameOver) {
                         let is_over = view.phase == CaboPhase::GameOver;
@@ -340,9 +382,10 @@ fn TvCaboStage() -> impl IntoView {
                         }.into_any()
                     } else {
                         view! {
-                            <div class="tv-arena-grid">
+                            <div class="tv-arena-grid tv-card-focus">
                                 <div class="tv-table-main">
-                                    <div class="tv-center-piles">
+                                    <div class="tv-center-piles tv-turn-ring-wrap">
+                                        <div class="tv-turn-arrows" aria-hidden="true"></div>
                                         <div class="tv-pile">
                                             <CardBack extra_class="card-tv" />
                                             <span class="tv-pile-label">{format!("DECK · {}", view.deck_count)}</span>
@@ -356,7 +399,7 @@ fn TvCaboStage() -> impl IntoView {
                                             <span class="tv-pile-label">{format!("DISCARD · {}", view.discard_count)}</span>
                                         </div>
                                         {view.drawn_discard_card.map(|val| view! {
-                                            <div class="tv-pile tv-held-pill">
+                                            <div class="tv-pile tv-held-pill card-pop-anim">
                                                 <CardFace value=val extra_class="card-tv-sm" />
                                                 <span class="tv-pile-label">"PLACING"</span>
                                             </div>
@@ -367,12 +410,13 @@ fn TvCaboStage() -> impl IntoView {
                                         {view.players.iter().map(|p| {
                                             let is_active = p.id == view.active_player_id && view.phase == CaboPhase::Playing;
                                             let seat_cls = if is_active { "tv-seat active-spotlight" } else { "tv-seat" };
-                                            let spec = p.avatar.clamped();
-                                            let style = format!("--seat-color: {};", spec.color_hex);
+                                            let prof = room_players.iter().find(|rp| rp.id == p.id).map(|rp| rp.avatar_profile.clone());
+                                            let color = prof.as_ref().map(|x| x.base_color.clone()).unwrap_or_else(|| p.avatar.clamped().color_hex.to_owned());
+                                            let style = format!("--seat-color: {color};");
                                             view! {
                                                 <div class=seat_cls style=style>
                                                     <div class="tv-seat-head">
-                                                        <AvatarChip avatar=p.avatar size_class="avatar-md" />
+                                                        <CharacterAvatar avatar=p.avatar profile=prof size_class="avatar-md" name_label=Some(p.name.clone()) />
                                                         <div class="tv-seat-meta">
                                                             <div class="tv-seat-name">
                                                                 {p.name.clone()}
@@ -386,7 +430,7 @@ fn TvCaboStage() -> impl IntoView {
                                                         {p.cards.iter().enumerate().map(|(i, slot)| {
                                                             let tag = format!("#{}", i + 1);
                                                             if let (true, Some(val)) = (slot.face_up, slot.value) {
-                                                                view! { <CardFace value=val extra_class="card-tv-sm" slot_label=Some(tag) /> }.into_any()
+                                                                view! { <CardFace value=val extra_class="card-tv-sm card-pop-anim" slot_label=Some(tag) /> }.into_any()
                                                             } else {
                                                                 view! { <CardBack extra_class="card-tv-sm" slot_label=Some(tag) /> }.into_any()
                                                             }
@@ -396,15 +440,10 @@ fn TvCaboStage() -> impl IntoView {
                                             }
                                         }).collect_view()}
                                     </div>
-                                </div>
-
-                                <aside class="tv-scoreboard-side panel-card">
-                                    <div class="tv-section-label">"SCOREBOARD"</div>
-                                    <ScoreboardList players=view.players.clone() winner_ids=view.winner_ids.clone() />
-                                    <div class="tv-mini-rules">
+                                    <div class="tv-mini-rules tv-bottom-rules">
                                         <RulesSummaryChips rules=active_rules />
                                     </div>
-                                </aside>
+                                </div>
                             </div>
                         }.into_any()
                     }}

@@ -1,22 +1,29 @@
-use crate::audio::play_sfx_with_pack;
+use crate::audio::play_sfx_with_volume;
 use crate::packs::{find_active_pack, sfx_asset_url};
 use game_cabo::{CaboAction, CaboPlayerView, CaboTvView};
 use gloo_storage::{LocalStorage, Storage};
 use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
 use platform_core::{
-    AvatarId, ClientMsg, EventEntry, GameDescriptor, PlayerId, PlayerInfo, RevealReason,
-    RevealedCard, RoomSnapshot, RoomStatus, RulePreset, ServerMsg, SessionToken, SfxCue,
-    TvSnapshot, VisualPackSummary,
+    AvatarId, ClientMsg, EventEntry, GameDescriptor, PlayerAvatar, PlayerId, PlayerInfo,
+    RevealReason, RevealedCard, RoomSnapshot, RoomStatus, RulePreset, ServerMsg, SessionToken,
+    SfxCue, TableSceneSpec, TvSnapshot, VisualPackSummary,
 };
 use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::{JsFuture, spawn_local};
 
 pub const STORAGE_SESSION_TOKEN: &str = "offline_gaming_session_token";
 pub const STORAGE_PLAYER_NAME: &str = "offline_gaming_player_name";
 pub const STORAGE_PLAYER_AVATAR: &str = "offline_gaming_player_avatar";
+pub const STORAGE_PLAYER_AVATAR_PROFILE: &str = "offline_gaming_player_avatar_profile";
 pub const STORAGE_MUTED: &str = "offline_gaming_muted";
+pub const STORAGE_SFX_VOLUME: &str = "offline_gaming_sfx_volume";
+pub const STORAGE_AMBIENCE_VOLUME: &str = "offline_gaming_ambience_volume";
+pub const STORAGE_NARRATOR_ENABLED: &str = "offline_gaming_narrator_enabled";
+pub const STORAGE_REDUCED_MOTION: &str = "offline_gaming_reduced_motion";
 
 const MAX_EVENT_LOG: usize = 16;
 
@@ -39,6 +46,7 @@ pub struct PendingReveal {
 pub struct JoinProfile {
     pub name: String,
     pub avatar: AvatarId,
+    pub avatar_profile: PlayerAvatar,
     pub as_tv: bool,
 }
 
@@ -109,6 +117,111 @@ pub fn store_muted(muted: bool) {
     let _ = LocalStorage::set(STORAGE_MUTED, muted);
 }
 
+pub fn load_stored_avatar_profile(fallback: AvatarId) -> PlayerAvatar {
+    LocalStorage::get::<PlayerAvatar>(STORAGE_PLAYER_AVATAR_PROFILE)
+        .map(|p| p.sanitized(fallback))
+        .unwrap_or_else(|_| PlayerAvatar::from_avatar_id(fallback))
+}
+
+pub fn store_avatar_profile(profile: &PlayerAvatar) {
+    let mut copy = profile.clone();
+    copy.photo_url = None;
+    let _ = LocalStorage::set(STORAGE_PLAYER_AVATAR_PROFILE, copy);
+}
+
+pub fn load_stored_sfx_volume() -> f32 {
+    LocalStorage::get::<f32>(STORAGE_SFX_VOLUME)
+        .unwrap_or(0.85)
+        .clamp(0.0, 1.0)
+}
+
+pub fn store_sfx_volume(v: f32) {
+    let _ = LocalStorage::set(STORAGE_SFX_VOLUME, v.clamp(0.0, 1.0));
+}
+
+pub fn load_stored_ambience_volume() -> f32 {
+    LocalStorage::get::<f32>(STORAGE_AMBIENCE_VOLUME)
+        .unwrap_or(0.35)
+        .clamp(0.0, 1.0)
+}
+
+pub fn store_ambience_volume(v: f32) {
+    let _ = LocalStorage::set(STORAGE_AMBIENCE_VOLUME, v.clamp(0.0, 1.0));
+}
+
+pub fn load_stored_narrator_enabled() -> bool {
+    LocalStorage::get::<bool>(STORAGE_NARRATOR_ENABLED).unwrap_or(true)
+}
+
+pub fn store_narrator_enabled(enabled: bool) {
+    let _ = LocalStorage::set(STORAGE_NARRATOR_ENABLED, enabled);
+}
+
+pub fn load_stored_reduced_motion() -> bool {
+    LocalStorage::get::<bool>(STORAGE_REDUCED_MOTION).unwrap_or(false)
+}
+
+pub fn store_reduced_motion(enabled: bool) {
+    let _ = LocalStorage::set(STORAGE_REDUCED_MOTION, enabled);
+}
+
+/// Uploads validated selfie image bytes (`PNG`/`JPEG`/`WebP`) to `/api/avatar-photo`.
+pub fn upload_avatar_photo_async(session_token: String, bytes: Vec<u8>, state: AppState) {
+    spawn_local(async move {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let Ok(headers) = web_sys::Headers::new() else {
+            return;
+        };
+        let _ = headers.set("X-Session-Token", &session_token);
+        let array = js_sys::Uint8Array::from(bytes.as_slice());
+        let init = web_sys::RequestInit::new();
+        init.set_method("POST");
+        init.set_headers(&headers);
+        init.set_body(&array);
+        let Ok(req) = web_sys::Request::new_with_str_and_init("/api/avatar-photo", &init) else {
+            return;
+        };
+        match JsFuture::from(window.fetch_with_request(&req)).await {
+            Ok(resp_val) => {
+                if let Ok(resp) = resp_val.dyn_into::<web_sys::Response>()
+                    && !resp.ok()
+                {
+                    state.flash_error(format!(
+                        "Could not upload avatar photo (HTTP {}).",
+                        resp.status()
+                    ));
+                }
+            }
+            Err(_) => {
+                state.flash_error("Network error uploading avatar photo.".to_owned());
+            }
+        }
+    });
+}
+
+/// Removes the current player's uploaded avatar selfie photo via `DELETE /api/avatar-photo`.
+pub fn delete_avatar_photo_async(session_token: String, state: AppState) {
+    spawn_local(async move {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let Ok(headers) = web_sys::Headers::new() else {
+            return;
+        };
+        let _ = headers.set("X-Session-Token", &session_token);
+        let init = web_sys::RequestInit::new();
+        init.set_method("DELETE");
+        init.set_headers(&headers);
+        let Ok(req) = web_sys::Request::new_with_str_and_init("/api/avatar-photo", &init) else {
+            return;
+        };
+        let _ = JsFuture::from(window.fetch_with_request(&req)).await;
+        state.pending_selfie_bytes.set(None);
+    });
+}
+
 /// Shared reactive state store passed via Leptos context across phone and TV views.
 #[derive(Clone, Copy)]
 pub struct AppState {
@@ -128,6 +241,7 @@ pub struct AppState {
     pub active_packs: RwSignal<BTreeMap<String, String>>,
     pub tv_active_pack: RwSignal<Option<String>>,
     pub active_game_state: RwSignal<Option<(String, serde_json::Value)>>,
+    pub tv_table_scene: RwSignal<Option<TableSceneSpec>>,
     pub cabo_player_view: RwSignal<Option<CaboPlayerView>>,
     pub cabo_tv_view: RwSignal<Option<CaboTvView>>,
     pub private_reveal: RwSignal<Option<PendingReveal>>,
@@ -135,8 +249,15 @@ pub struct AppState {
     pub last_error: RwSignal<Option<String>>,
     pub pack_status: RwSignal<Option<(bool, String)>>,
     pub muted: RwSignal<bool>,
+    pub sfx_volume: RwSignal<f32>,
+    pub ambience_volume: RwSignal<f32>,
+    pub narrator_enabled: RwSignal<bool>,
+    pub reduced_motion: RwSignal<bool>,
+    pub settings_open: RwSignal<bool>,
     pub draft_name: RwSignal<String>,
     pub draft_avatar: RwSignal<AvatarId>,
+    pub draft_avatar_profile: RwSignal<PlayerAvatar>,
+    pub pending_selfie_bytes: RwSignal<Option<Vec<u8>>>,
 }
 
 impl AppState {
@@ -148,12 +269,18 @@ impl AppState {
         };
         let initial_name = load_stored_name();
         let initial_avatar = load_stored_avatar();
+        let initial_profile = load_stored_avatar_profile(initial_avatar);
         let initial_muted = load_stored_muted();
+        let initial_sfx_vol = load_stored_sfx_volume();
+        let initial_amb_vol = load_stored_ambience_volume();
+        let initial_narrator = load_stored_narrator_enabled();
+        let initial_reduced = load_stored_reduced_motion();
 
         let pending_join = if is_tv_route {
             Some(JoinProfile {
                 name: "TV Stage".to_owned(),
                 avatar: AvatarId(0),
+                avatar_profile: PlayerAvatar::default(),
                 as_tv: true,
             })
         } else if initial_token.is_some() {
@@ -165,6 +292,7 @@ impl AppState {
             Some(JoinProfile {
                 name,
                 avatar: initial_avatar,
+                avatar_profile: initial_profile.clone(),
                 as_tv: false,
             })
         } else {
@@ -188,6 +316,7 @@ impl AppState {
             active_packs: RwSignal::new(BTreeMap::new()),
             tv_active_pack: RwSignal::new(None),
             active_game_state: RwSignal::new(None),
+            tv_table_scene: RwSignal::new(None),
             cabo_player_view: RwSignal::new(None),
             cabo_tv_view: RwSignal::new(None),
             private_reveal: RwSignal::new(None),
@@ -195,8 +324,15 @@ impl AppState {
             last_error: RwSignal::new(None),
             pack_status: RwSignal::new(None),
             muted: RwSignal::new(initial_muted),
+            sfx_volume: RwSignal::new(initial_sfx_vol),
+            ambience_volume: RwSignal::new(initial_amb_vol),
+            narrator_enabled: RwSignal::new(initial_narrator),
+            reduced_motion: RwSignal::new(initial_reduced),
+            settings_open: RwSignal::new(false),
             draft_name: RwSignal::new(initial_name),
             draft_avatar: RwSignal::new(initial_avatar),
+            draft_avatar_profile: RwSignal::new(initial_profile),
+            pending_selfie_bytes: RwSignal::new(None),
         }
     }
 
@@ -222,17 +358,22 @@ impl AppState {
         self.send(ClientMsg::ReloadVisualPacks);
     }
 
+    pub fn send_clear_selected_game(&self) {
+        self.send(ClientMsg::ClearSelectedGame);
+    }
+
     pub fn play_cue(&self, cue: SfxCue) {
         let muted = self.muted.get_untracked();
         if muted {
             return;
         }
+        let vol = self.sfx_volume.get_untracked();
         let custom_url = self.active_pack_sfx_url_untracked(cue);
-        play_sfx_with_pack(cue, false, custom_url.as_deref());
+        play_sfx_with_volume(cue, false, vol, custom_url.as_deref());
     }
 
     pub fn active_pack(&self) -> Option<VisualPackSummary> {
-        let game_id = self.room.get()?.selected_game_id;
+        let game_id = self.room.get()?.selected_game_id?;
         let packs = self.visual_packs.get();
         if self.is_tv_route
             && let Some(pid) = self.tv_active_pack.get()
@@ -245,7 +386,7 @@ impl AppState {
     }
 
     pub fn active_pack_untracked(&self) -> Option<VisualPackSummary> {
-        let game_id = self.room.get_untracked()?.selected_game_id;
+        let game_id = self.room.get_untracked()?.selected_game_id?;
         let packs = self.visual_packs.get_untracked();
         if self.is_tv_route
             && let Some(pid) = self.tv_active_pack.get_untracked()
@@ -274,13 +415,16 @@ impl AppState {
             self.flash_error("Please enter a nickname to join.".to_owned());
             return;
         }
+        let profile_data = self.draft_avatar_profile.get_untracked().sanitized(avatar);
         store_name(&trimmed);
         store_avatar(avatar);
+        store_avatar_profile(&profile_data);
         self.draft_name.set(trimmed.clone());
         self.draft_avatar.set(avatar);
         let profile = JoinProfile {
             name: trimmed.clone(),
             avatar,
+            avatar_profile: profile_data.clone(),
             as_tv: false,
         };
         self.pending_join.set(Some(profile));
@@ -288,6 +432,7 @@ impl AppState {
         self.send(ClientMsg::Join {
             name: trimmed,
             avatar,
+            avatar_profile: Some(profile_data),
             session_token: self.session_token.get_untracked(),
             as_tv: false,
         });
@@ -303,6 +448,7 @@ impl AppState {
             self.send(ClientMsg::Join {
                 name: profile.name,
                 avatar: profile.avatar,
+                avatar_profile: Some(profile.avatar_profile),
                 session_token: token,
                 as_tv: profile.as_tv,
             });
@@ -331,12 +477,16 @@ impl AppState {
 
     fn sync_room_packs(&self, room: &RoomSnapshot) {
         self.active_packs.set(room.active_packs.clone());
-        self.tv_active_pack
-            .set(room.active_packs.get(&room.selected_game_id).cloned());
+        self.tv_active_pack.set(
+            room.selected_game_id
+                .as_deref()
+                .and_then(|gid| room.active_packs.get(gid).cloned()),
+        );
     }
 
     fn clear_game_views(&self) {
         self.active_game_state.set(None);
+        self.tv_table_scene.set(None);
         self.cabo_player_view.set(None);
         self.cabo_tv_view.set(None);
         self.private_reveal.set(None);
@@ -366,13 +516,14 @@ impl AppState {
         self.visual_packs.set(snap.visual_packs);
         self.active_packs.set(snap.room.active_packs.clone());
         self.tv_active_pack.set(snap.active_pack.map(|p| p.id));
+        self.tv_table_scene.set(snap.table_scene);
         self.events.set(snap.recent_events);
         let status = snap.room.status;
         self.room.set(Some(snap.room));
         if status == RoomStatus::Lobby {
             self.clear_game_views();
-        } else if let Some(view) = snap.active_game_view {
-            self.apply_game_state(game_id, view);
+        } else if let (Some(gid), Some(view)) = (game_id, snap.active_game_view) {
+            self.apply_game_state(gid, view);
         }
     }
 
@@ -405,8 +556,17 @@ impl AppState {
                 {
                     self.draft_name.set(me.name.clone());
                     self.draft_avatar.set(me.avatar);
+                    self.draft_avatar_profile.set(me.avatar_profile.clone());
                     store_name(&me.name);
                     store_avatar(me.avatar);
+                    store_avatar_profile(&me.avatar_profile);
+                }
+                if !is_tv
+                    && let Some(tok) = session_token.clone()
+                    && let Some(bytes) = self.pending_selfie_bytes.get_untracked()
+                {
+                    self.pending_selfie_bytes.set(None);
+                    upload_avatar_photo_async(tok.as_str().to_owned(), bytes, *self);
                 }
                 self.player_id.set(player_id);
                 self.host_urls.set(host_urls);
@@ -434,7 +594,14 @@ impl AppState {
                     self.clear_game_views();
                 }
             }
-            ServerMsg::GameState { game_id, view } => {
+            ServerMsg::GameState {
+                game_id,
+                view,
+                table_scene,
+            } => {
+                if let Some(scene) = table_scene {
+                    self.tv_table_scene.set(Some(*scene));
+                }
                 self.apply_game_state(game_id, view);
             }
             ServerMsg::PrivateReveal {
@@ -515,9 +682,7 @@ impl AppState {
 
     pub fn active_game_descriptor(&self) -> Option<GameDescriptor> {
         let room = self.room.get()?;
-        self.game_catalog
-            .get()
-            .into_iter()
-            .find(|g| g.id == room.selected_game_id)
+        let gid = room.selected_game_id.as_deref()?;
+        self.game_catalog.get().into_iter().find(|g| g.id == gid)
     }
 }

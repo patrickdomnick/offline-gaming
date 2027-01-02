@@ -3,16 +3,29 @@ use crate::presets::{PresetError, PresetStore};
 use crate::registry::GameRegistry;
 use platform_core::{
     AvatarId, ClientMsg, EventEntry, GameDescriptor, GameEvent, HostCommand, MAX_ROOM_SEATS,
-    PlayerId, PlayerInfo, PlayerRole, RoomCode, RoomSnapshot, RoomStatus, RulePreset, RuleValue,
-    ServerMsg, SessionToken, SfxCue, TvSnapshot, VisualPackSummary,
+    PlayerAvatar, PlayerId, PlayerInfo, PlayerRole, RoomCode, RoomSnapshot, RoomStatus, RulePreset,
+    RuleValue, SceneAnimationHint, ServerMsg, SessionToken, SfxCue, TableSceneSpec, TvSnapshot,
+    VisualPackSummary,
 };
-use rand::RngCore;
-use rand::rngs::OsRng;
+use rand::TryRng;
+use rand::rngs::SysRng;
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio::sync::{Notify, broadcast, mpsc, watch};
 use uuid::Uuid;
+
+/// Hard upload limit for player avatar selfie photos (256 KiB).
+pub const MAX_AVATAR_PHOTO_BYTES: usize = 256 * 1024;
+
+/// Validated in-memory selfie photo stored per room for a player avatar.
+#[derive(Debug, Clone)]
+pub struct AvatarPhoto {
+    pub bytes: Vec<u8>,
+    pub content_type: &'static str,
+}
+
+pub type AvatarPhotoMap = Arc<RwLock<HashMap<PlayerId, AvatarPhoto>>>;
 
 const MAX_RECENT_EVENTS: usize = 12;
 const MAX_NAME_CHARS: usize = 20;
@@ -37,6 +50,7 @@ struct Participant {
     id: PlayerId,
     name: String,
     avatar: AvatarId,
+    avatar_profile: PlayerAvatar,
     is_host: bool,
     is_bot: bool,
     connected: bool,
@@ -51,6 +65,7 @@ impl Participant {
             id: self.id.clone(),
             name: self.name.clone(),
             avatar: self.avatar,
+            avatar_profile: self.avatar_profile.clone(),
             is_host: self.is_host,
             is_bot: self.is_bot,
             connected: self.connected,
@@ -61,7 +76,7 @@ impl Participant {
 
 struct RoomState {
     status: RoomStatus,
-    selected_game_id: String,
+    selected_game_id: Option<String>,
     active_rules: BTreeMap<String, RuleValue>,
     active_preset_id: Option<String>,
     active_packs: BTreeMap<String, String>,
@@ -69,7 +84,11 @@ struct RoomState {
     connections: HashMap<u64, ConnectionEntry>,
     next_conn_id: u64,
     next_bot_seq: u64,
+    next_avatar_photo_seq: u64,
     event_seq: u64,
+    last_anim_seq: u64,
+    last_anim_hints: Vec<SceneAnimationHint>,
+    last_move_summary: Option<String>,
     recent_events: VecDeque<EventEntry>,
     active_game: Option<Box<dyn crate::registry::DynGameState>>,
     presets: PresetStore,
@@ -94,6 +113,7 @@ pub struct RoomController {
 
 struct RoomControllerInner {
     state: Mutex<RoomState>,
+    avatar_photos: AvatarPhotoMap,
     tv_tx: watch::Sender<TvSnapshot>,
     sfx_tx: broadcast::Sender<SfxCue>,
     bot_notify: Arc<Notify>,
@@ -129,29 +149,24 @@ impl RoomController {
         broadcast::Receiver<SfxCue>,
     ) {
         let catalog = init.registry.descriptors();
-        let selected_game_id = init.registry.default_game_id();
-        let default_game = init
-            .registry
-            .get(&selected_game_id)
-            .expect("default game exists");
-        let descriptor = default_game.descriptor();
-        let active_rules = descriptor.default_rules.clone();
         let mut combined_presets = init.presets.all_presets(&catalog);
         combined_presets.extend(init.packs.bundled_presets());
-        let active_preset_id =
-            matching_preset_id(&selected_game_id, &active_rules, &combined_presets);
 
         let room_state = RoomState {
             status: RoomStatus::Lobby,
-            selected_game_id,
-            active_rules,
-            active_preset_id,
+            selected_game_id: None,
+            active_rules: BTreeMap::new(),
+            active_preset_id: None,
             active_packs: BTreeMap::new(),
             participants: Vec::new(),
             connections: HashMap::new(),
             next_conn_id: 1,
             next_bot_seq: 1,
+            next_avatar_photo_seq: 1,
             event_seq: 0,
+            last_anim_seq: 0,
+            last_anim_hints: Vec::new(),
+            last_move_summary: None,
             recent_events: VecDeque::with_capacity(MAX_RECENT_EVENTS),
             active_game: None,
             presets: init.presets,
@@ -175,10 +190,12 @@ impl RoomController {
 
         let (tv_tx, tv_rx) = watch::channel(initial_tv);
         let (sfx_tx, sfx_rx) = broadcast::channel(64);
+        let avatar_photos: AvatarPhotoMap = Arc::new(RwLock::new(HashMap::new()));
 
         let controller = Self {
             inner: Arc::new(RoomControllerInner {
                 state: Mutex::new(room_state),
+                avatar_photos,
                 tv_tx,
                 sfx_tx,
                 bot_notify: Arc::new(Notify::new()),
@@ -305,7 +322,138 @@ impl RoomController {
             })
     }
 
-    fn game_seat_cap(&self, game_id: &str) -> usize {
+    pub fn avatar_photos_handle(&self) -> AvatarPhotoMap {
+        Arc::clone(&self.inner.avatar_photos)
+    }
+
+    pub fn read_avatar_photo(&self, player_id: &PlayerId) -> Option<(Vec<u8>, &'static str)> {
+        let map = self
+            .inner
+            .avatar_photos
+            .read()
+            .unwrap_or_else(|p| p.into_inner());
+        map.get(player_id)
+            .map(|p| (p.bytes.clone(), p.content_type))
+    }
+
+    pub fn set_avatar_photo_by_token(
+        &self,
+        token: &str,
+        bytes: Vec<u8>,
+    ) -> Result<String, (axum::http::StatusCode, String)> {
+        if token.trim().is_empty() {
+            return Err((
+                axum::http::StatusCode::UNAUTHORIZED,
+                "missing X-Session-Token header".to_owned(),
+            ));
+        }
+        if bytes.is_empty() {
+            return Err((
+                axum::http::StatusCode::BAD_REQUEST,
+                "empty image upload".to_owned(),
+            ));
+        }
+        if bytes.len() > MAX_AVATAR_PHOTO_BYTES {
+            return Err((
+                axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+                format!("avatar photo exceeds {MAX_AVATAR_PHOTO_BYTES} bytes limit"),
+            ));
+        }
+        let Some(content_type) = detect_avatar_image_mime(&bytes) else {
+            return Err((
+                axum::http::StatusCode::BAD_REQUEST,
+                "avatar photo must be a valid PNG, JPEG, or WebP image".to_owned(),
+            ));
+        };
+
+        let mut state = self.lock_state();
+        let Some(pos) = state.participants.iter().position(|p| {
+            !p.is_bot
+                && p.session_token
+                    .as_ref()
+                    .is_some_and(|t| t.as_str() == token)
+        }) else {
+            return Err((
+                axum::http::StatusCode::FORBIDDEN,
+                "invalid session token".to_owned(),
+            ));
+        };
+
+        let player_id = state.participants[pos].id.clone();
+        let seq = state.next_avatar_photo_seq;
+        state.next_avatar_photo_seq += 1;
+        let photo_url = format!("/api/avatars/{}?v={seq}", player_id.as_str());
+
+        {
+            let mut map = self
+                .inner
+                .avatar_photos
+                .write()
+                .unwrap_or_else(|p| p.into_inner());
+            map.insert(
+                player_id,
+                AvatarPhoto {
+                    bytes,
+                    content_type,
+                },
+            );
+        }
+
+        state.participants[pos].avatar_profile.photo_url = Some(photo_url.clone());
+        self.broadcast_room_updated(&state);
+        Ok(photo_url)
+    }
+
+    pub fn clear_avatar_photo_by_token(
+        &self,
+        token: &str,
+    ) -> Result<(), (axum::http::StatusCode, String)> {
+        if token.trim().is_empty() {
+            return Err((
+                axum::http::StatusCode::UNAUTHORIZED,
+                "missing X-Session-Token header".to_owned(),
+            ));
+        }
+        let mut state = self.lock_state();
+        let Some(pos) = state.participants.iter().position(|p| {
+            !p.is_bot
+                && p.session_token
+                    .as_ref()
+                    .is_some_and(|t| t.as_str() == token)
+        }) else {
+            return Err((
+                axum::http::StatusCode::FORBIDDEN,
+                "invalid session token".to_owned(),
+            ));
+        };
+
+        let player_id = state.participants[pos].id.clone();
+        {
+            let mut map = self
+                .inner
+                .avatar_photos
+                .write()
+                .unwrap_or_else(|p| p.into_inner());
+            map.remove(&player_id);
+        }
+        state.participants[pos].avatar_profile.photo_url = None;
+        self.broadcast_room_updated(&state);
+        Ok(())
+    }
+
+    fn remove_avatar_photo(&self, player_id: &PlayerId) {
+        let mut map = self
+            .inner
+            .avatar_photos
+            .write()
+            .unwrap_or_else(|p| p.into_inner());
+        map.remove(player_id);
+    }
+
+    fn game_seat_cap(&self, game_id: Option<&str>) -> usize {
+        let Some(game_id) = game_id else {
+            return MAX_ROOM_SEATS;
+        };
         self.inner
             .registry
             .get(game_id)
@@ -369,15 +517,23 @@ impl RoomController {
         };
 
         if let ConnRole::Player(player_id) = entry.role {
+            let remaining_conn_id = state.connections.iter().find_map(|(&cid, c)| {
+                matches!(&c.role, ConnRole::Player(pid) if pid == &player_id).then_some(cid)
+            });
             let mut changed = false;
             let mut was_host = false;
-            if let Some(p) = state.participants.iter_mut().find(|p| p.id == player_id)
-                && p.conn_id == Some(conn_id)
-            {
-                p.conn_id = None;
-                p.connected = false;
-                was_host = p.is_host;
-                changed = true;
+            if let Some(p) = state.participants.iter_mut().find(|p| p.id == player_id) {
+                if let Some(other_cid) = remaining_conn_id {
+                    if p.conn_id == Some(conn_id) {
+                        p.conn_id = Some(other_cid);
+                    }
+                    p.connected = true;
+                } else if p.conn_id == Some(conn_id) {
+                    p.conn_id = None;
+                    p.connected = false;
+                    was_host = p.is_host;
+                    changed = true;
+                }
             }
             if changed {
                 if was_host {
@@ -409,12 +565,23 @@ impl RoomController {
                 ClientMsg::Join {
                     name,
                     avatar,
+                    avatar_profile,
                     session_token,
                     as_tv,
-                } => self.handle_join(&mut state, conn_id, name, avatar, session_token, as_tv),
-                ClientMsg::UpdateProfile { name, avatar } => {
-                    self.handle_update_profile(&mut state, conn_id, name, avatar)
-                }
+                } => self.handle_join(
+                    &mut state,
+                    conn_id,
+                    name,
+                    avatar,
+                    avatar_profile,
+                    session_token,
+                    as_tv,
+                ),
+                ClientMsg::UpdateProfile {
+                    name,
+                    avatar,
+                    avatar_profile,
+                } => self.handle_update_profile(&mut state, conn_id, name, avatar, avatar_profile),
                 ClientMsg::TransferHost { target_player_id } => self
                     .require_host(&state, conn_id)
                     .and_then(|_| self.apply_transfer_host(&mut state, &target_player_id)),
@@ -441,9 +608,18 @@ impl RoomController {
                         res
                     })
                 }
+                ClientMsg::CombinePlayers {
+                    primary_player_id,
+                    secondary_player_id,
+                } => self.require_host(&state, conn_id).and_then(|_| {
+                    self.apply_combine_players(&mut state, &primary_player_id, &secondary_player_id)
+                }),
                 ClientMsg::SelectGame { game_id } => self
                     .require_host(&state, conn_id)
                     .and_then(|_| self.apply_select_game(&mut state, &game_id)),
+                ClientMsg::ClearSelectedGame => self
+                    .require_host(&state, conn_id)
+                    .and_then(|_| self.apply_clear_selected_game(&mut state)),
                 ClientMsg::SelectVisualPack { game_id, pack_id } => self
                     .require_host(&state, conn_id)
                     .and_then(|_| self.apply_select_visual_pack(&mut state, &game_id, pack_id)),
@@ -521,6 +697,7 @@ impl RoomController {
                 HostCommand::AddBot { name } => self.apply_add_bot(&mut state, name),
                 HostCommand::RemoveBot { bot_id } => self.apply_remove_bot(&mut state, &bot_id),
                 HostCommand::SelectGame { game_id } => self.apply_select_game(&mut state, &game_id),
+                HostCommand::ClearSelectedGame => self.apply_clear_selected_game(&mut state),
                 HostCommand::SelectVisualPack { game_id, pack_id } => {
                     self.apply_select_visual_pack(&mut state, &game_id, pack_id)
                 }
@@ -535,6 +712,19 @@ impl RoomController {
                 }
                 HostCommand::KickPlayer { target_player_id } => {
                     self.apply_kick_player(&mut state, &target_player_id)
+                }
+                HostCommand::ReplaceWithBot { target_player_id } => {
+                    let res = self.apply_replace_with_bot(&mut state, &target_player_id);
+                    if res.is_ok() && state.status == RoomStatus::Playing {
+                        wake_bots = true;
+                    }
+                    res
+                }
+                HostCommand::CombinePlayers {
+                    primary_player_id,
+                    secondary_player_id,
+                } => {
+                    self.apply_combine_players(&mut state, &primary_player_id, &secondary_player_id)
                 }
                 HostCommand::TransferHost { target_player_id } => {
                     self.apply_transfer_host(&mut state, &target_player_id)
@@ -652,12 +842,14 @@ impl RoomController {
         true
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn handle_join(
         &self,
         state: &mut RoomState,
         conn_id: u64,
         name: String,
         avatar: AvatarId,
+        avatar_profile: Option<PlayerAvatar>,
         session_token: Option<SessionToken>,
         as_tv: bool,
     ) -> Result<(), String> {
@@ -675,12 +867,14 @@ impl RoomController {
             let welcome = self.build_welcome(state, None, None, true);
             send_to_conn(state, conn_id, welcome);
             if let Some(game) = state.active_game.as_ref() {
+                let stamped = stamp_table_scene(state, game.project_table_scene());
                 send_to_conn(
                     state,
                     conn_id,
                     ServerMsg::GameState {
                         game_id: game.game_id().to_owned(),
                         view: game.project_for_tv_json(),
+                        table_scene: Some(Box::new(stamped)),
                     },
                 );
             }
@@ -732,6 +926,7 @@ impl RoomController {
                     ServerMsg::GameState {
                         game_id: game.game_id().to_owned(),
                         view: game.project_for_player_json(viewer),
+                        table_scene: None,
                     },
                 );
             }
@@ -742,7 +937,7 @@ impl RoomController {
 
         // Fresh participant join.
         let clean_name = sanitize_name(&name, "Player");
-        let max_players = self.game_seat_cap(&state.selected_game_id);
+        let max_players = self.game_seat_cap(state.selected_game_id.as_deref());
         let current_players = state
             .participants
             .iter()
@@ -769,11 +964,15 @@ impl RoomController {
         let player_id = PlayerId(format!("p-{}", &Uuid::new_v4().simple().to_string()[..8]));
         let session_token = SessionToken(Uuid::new_v4().to_string());
         let clamped_avatar = AvatarId(avatar.clamped().id);
+        let sanitized_profile = avatar_profile
+            .map(|p| p.sanitized(clamped_avatar))
+            .unwrap_or_else(|| PlayerAvatar::from_avatar_id(clamped_avatar));
 
         state.participants.push(Participant {
             id: player_id.clone(),
             name: clean_name.clone(),
             avatar: clamped_avatar,
+            avatar_profile: sanitized_profile,
             is_host,
             is_bot: false,
             connected: true,
@@ -797,6 +996,7 @@ impl RoomController {
                 ServerMsg::GameState {
                     game_id: game.game_id().to_owned(),
                     view: game.project_for_player_json(None),
+                    table_scene: None,
                 },
             );
         }
@@ -817,6 +1017,7 @@ impl RoomController {
         conn_id: u64,
         name: String,
         avatar: AvatarId,
+        avatar_profile: Option<PlayerAvatar>,
     ) -> Result<(), String> {
         let player_id = self.require_player(state, conn_id)?;
         let clean_name = sanitize_name(&name, "Player");
@@ -825,8 +1026,19 @@ impl RoomController {
         let Some(p) = state.participants.iter_mut().find(|p| p.id == player_id) else {
             return Err("player not found".to_owned());
         };
+        let existing_photo_url = p.avatar_profile.photo_url.clone();
         p.name = clean_name;
         p.avatar = clamped_avatar;
+        let mut next_profile = avatar_profile
+            .map(|prof| prof.sanitized(clamped_avatar))
+            .unwrap_or_else(|| {
+                let mut current = p.avatar_profile.clone();
+                current.base_color = clamped_avatar.clamped().color_hex.to_owned();
+                current
+            });
+        // Preserve server-owned photo URL across profile edits.
+        next_profile.photo_url = existing_photo_url;
+        p.avatar_profile = next_profile;
         self.broadcast_room_updated(state);
         Ok(())
     }
@@ -910,13 +1122,21 @@ impl RoomController {
         }
 
         let removed = state.participants.remove(pos);
-        if let Some(conn_id) = removed.conn_id {
-            if let Some(conn) = state.connections.get_mut(&conn_id) {
+        self.remove_avatar_photo(&removed.id);
+        let removed_cids: Vec<u64> = state
+            .connections
+            .iter()
+            .filter_map(|(&cid, c)| {
+                matches!(&c.role, ConnRole::Player(pid) if pid == &removed.id).then_some(cid)
+            })
+            .collect();
+        for cid in removed_cids {
+            if let Some(conn) = state.connections.get_mut(&cid) {
                 conn.role = ConnRole::Unjoined;
             }
             send_to_conn(
                 state,
-                conn_id,
+                cid,
                 ServerMsg::Error {
                     message: "You were removed from the room by the host.".to_owned(),
                 },
@@ -940,7 +1160,7 @@ impl RoomController {
         if state.status != RoomStatus::Lobby {
             return Err("bots can only be added in the lobby".to_owned());
         }
-        let max_players = self.game_seat_cap(&state.selected_game_id);
+        let max_players = self.game_seat_cap(state.selected_game_id.as_deref());
         let player_count = state
             .participants
             .iter()
@@ -963,6 +1183,7 @@ impl RoomController {
             id: bot_id,
             name: bot_name.clone(),
             avatar,
+            avatar_profile: PlayerAvatar::from_avatar_id(avatar),
             is_host: false,
             is_bot: true,
             connected: true,
@@ -1017,7 +1238,10 @@ impl RoomController {
         let old_conn_id = state.participants[pos].conn_id.take();
         let was_host = state.participants[pos].is_host;
         let old_name = state.participants[pos].name.clone();
+        let target_id = state.participants[pos].id.clone();
+        self.remove_avatar_photo(&target_id);
 
+        state.participants[pos].avatar_profile.photo_url = None;
         state.participants[pos].is_bot = true;
         state.participants[pos].is_host = false;
         state.participants[pos].connected = true;
@@ -1043,6 +1267,131 @@ impl RoomController {
         self.emit_public_event(
             state,
             format!("A bot took over {old_name}'s seat."),
+            SfxCue::ButtonTap,
+        );
+        self.broadcast_room_updated(state);
+        Ok(())
+    }
+
+    fn apply_combine_players(
+        &self,
+        state: &mut RoomState,
+        primary_player_id: &PlayerId,
+        secondary_player_id: &PlayerId,
+    ) -> Result<(), String> {
+        if state.status != RoomStatus::Lobby {
+            return Err("players can only be combined in the lobby".to_owned());
+        }
+        if primary_player_id == secondary_player_id {
+            return Err("select two different players to combine".to_owned());
+        }
+        let Some(prim_orig_pos) = state
+            .participants
+            .iter()
+            .position(|p| &p.id == primary_player_id)
+        else {
+            return Err("primary player not found".to_owned());
+        };
+        let Some(sec_pos) = state
+            .participants
+            .iter()
+            .position(|p| &p.id == secondary_player_id)
+        else {
+            return Err("secondary player not found".to_owned());
+        };
+
+        let secondary = state.participants.remove(sec_pos);
+        let prim_pos = if sec_pos < prim_orig_pos {
+            prim_orig_pos - 1
+        } else {
+            prim_orig_pos
+        };
+
+        // Re-bind all live WebSocket connections belonging to secondary onto primary's seat.
+        let rebound_cids: Vec<u64> = state
+            .connections
+            .iter()
+            .filter_map(|(&cid, c)| {
+                matches!(&c.role, ConnRole::Player(pid) if pid == &secondary.id).then_some(cid)
+            })
+            .collect();
+        for &cid in &rebound_cids {
+            if let Some(conn) = state.connections.get_mut(&cid) {
+                conn.role = ConnRole::Player(primary_player_id.clone());
+            }
+        }
+
+        // Transfer avatar photo if primary doesn't already have one.
+        let prim_has_photo = state.participants[prim_pos]
+            .avatar_profile
+            .photo_url
+            .is_some();
+        let mut transferred_photo_url: Option<String> = None;
+        {
+            let mut map = self
+                .inner
+                .avatar_photos
+                .write()
+                .unwrap_or_else(|p| p.into_inner());
+            if let Some(photo) = map.remove(&secondary.id)
+                && !prim_has_photo
+            {
+                let seq = state.next_avatar_photo_seq;
+                state.next_avatar_photo_seq += 1;
+                map.insert(primary_player_id.clone(), photo);
+                transferred_photo_url = Some(format!(
+                    "/api/avatars/{}?v={seq}",
+                    primary_player_id.as_str()
+                ));
+            }
+        }
+
+        let sec_name = secondary.name.clone();
+        let (prim_name_after, prim_token_after) = {
+            let primary = &mut state.participants[prim_pos];
+            let old_prim_name = primary.name.clone();
+            let same_name = old_prim_name.eq_ignore_ascii_case(&sec_name);
+            let already_contains = old_prim_name
+                .to_ascii_lowercase()
+                .contains(&sec_name.to_ascii_lowercase());
+            if !same_name && !already_contains {
+                let merged = format!("{old_prim_name} & {sec_name}");
+                primary.name = sanitize_name(&merged, &old_prim_name);
+            }
+            primary.connected = primary.connected || secondary.connected;
+            primary.is_host = primary.is_host || secondary.is_host;
+            primary.is_bot = primary.is_bot && secondary.is_bot;
+            if primary.session_token.is_none() {
+                primary.session_token = secondary.session_token;
+            }
+            if primary.conn_id.is_none() {
+                primary.conn_id = secondary.conn_id.or_else(|| rebound_cids.first().copied());
+            }
+            if let Some(url) = transferred_photo_url {
+                primary.avatar_profile.photo_url = Some(url);
+            }
+            if primary.role != PlayerRole::Player && secondary.role == PlayerRole::Player {
+                primary.role = PlayerRole::Player;
+            }
+            (primary.name.clone(), primary.session_token.clone())
+        };
+
+        // Update any rebound phones with a Welcome for their merged seat.
+        if !rebound_cids.is_empty() {
+            let welcome = self.build_welcome(
+                state,
+                Some(primary_player_id.clone()),
+                prim_token_after,
+                false,
+            );
+            for cid in rebound_cids {
+                send_to_conn(state, cid, welcome.clone());
+            }
+        }
+
+        self.emit_public_event(
+            state,
+            format!("Combined {sec_name} into {prim_name_after}."),
             SfxCue::ButtonTap,
         );
         self.broadcast_room_updated(state);
@@ -1130,14 +1479,44 @@ impl RoomController {
         }
 
         let all_presets = self.combined_presets(state);
-        state.selected_game_id = descriptor.id.clone();
+        state.selected_game_id = Some(descriptor.id.clone());
         state.active_rules = descriptor.default_rules.clone();
         state.active_preset_id =
-            matching_preset_id(&state.selected_game_id, &state.active_rules, &all_presets);
+            matching_preset_id(&descriptor.id, &state.active_rules, &all_presets);
 
         self.emit_public_event(
             state,
             format!("Selected {}.", descriptor.name),
+            SfxCue::ButtonTap,
+        );
+        self.broadcast_room_updated(state);
+        Ok(())
+    }
+
+    fn apply_clear_selected_game(&self, state: &mut RoomState) -> Result<(), String> {
+        if state.status != RoomStatus::Lobby {
+            return Err("game can only be cleared in the lobby".to_owned());
+        }
+        state.selected_game_id = None;
+        state.active_rules.clear();
+        state.active_preset_id = None;
+
+        // Promote spectators back into open seats up to MAX_ROOM_SEATS.
+        let mut player_count = state
+            .participants
+            .iter()
+            .filter(|p| p.role == PlayerRole::Player)
+            .count();
+        for p in &mut state.participants {
+            if p.role == PlayerRole::Spectator && player_count < MAX_ROOM_SEATS {
+                p.role = PlayerRole::Player;
+                player_count += 1;
+            }
+        }
+
+        self.emit_public_event(
+            state,
+            "Returned to game selection.".to_owned(),
             SfxCue::ButtonTap,
         );
         self.broadcast_room_updated(state);
@@ -1212,15 +1591,20 @@ impl RoomController {
         if state.status != RoomStatus::Lobby {
             return Err("rules can only be changed in the lobby".to_owned());
         }
+        let selected_id = state
+            .selected_game_id
+            .as_deref()
+            .ok_or_else(|| "select a game before changing house rules".to_owned())?
+            .to_owned();
         let game = self
             .inner
             .registry
-            .get(&state.selected_game_id)
+            .get(&selected_id)
             .ok_or_else(|| "selected game not found".to_owned())?;
         game.validate_rules(&rules)?;
 
         let all_presets = self.combined_presets(state);
-        state.active_preset_id = matching_preset_id(&state.selected_game_id, &rules, &all_presets);
+        state.active_preset_id = matching_preset_id(&selected_id, &rules, &all_presets);
         state.active_rules = rules;
         self.broadcast_room_updated(state);
         Ok(())
@@ -1230,19 +1614,24 @@ impl RoomController {
         if state.status != RoomStatus::Lobby {
             return Err("presets can only be applied in the lobby".to_owned());
         }
+        let selected_id = state
+            .selected_game_id
+            .as_deref()
+            .ok_or_else(|| "select a game before applying a preset".to_owned())?
+            .to_owned();
         let preset = self
             .find_any_preset(state, preset_id)
             .ok_or_else(|| format!("preset '{preset_id}' not found"))?;
-        if preset.game_id != state.selected_game_id {
+        if preset.game_id != selected_id {
             return Err(format!(
                 "preset '{}' is for game '{}', not '{}'",
-                preset.name, preset.game_id, state.selected_game_id
+                preset.name, preset.game_id, selected_id
             ));
         }
         let game = self
             .inner
             .registry
-            .get(&state.selected_game_id)
+            .get(&selected_id)
             .ok_or_else(|| "selected game not found".to_owned())?;
         game.validate_rules(&preset.values)?;
 
@@ -1263,10 +1652,15 @@ impl RoomController {
         name: String,
         description: String,
     ) -> Result<(), String> {
+        let selected_id = state
+            .selected_game_id
+            .as_deref()
+            .ok_or_else(|| "select a game before saving a preset".to_owned())?
+            .to_owned();
         let game = self
             .inner
             .registry
-            .get(&state.selected_game_id)
+            .get(&selected_id)
             .ok_or_else(|| "selected game not found".to_owned())?;
         let rules = state.active_rules.clone();
         game.validate_rules(&rules)?;
@@ -1300,10 +1694,15 @@ impl RoomController {
         if state.status != RoomStatus::Lobby {
             return Err("match is already active".to_owned());
         }
+        let selected_id = state
+            .selected_game_id
+            .as_deref()
+            .ok_or_else(|| "select a game before starting".to_owned())?
+            .to_owned();
         let game = self
             .inner
             .registry
-            .get(&state.selected_game_id)
+            .get(&selected_id)
             .ok_or_else(|| "selected game not found".to_owned())?;
         let descriptor = game.descriptor();
         let max_players = descriptor.max_players.min(MAX_ROOM_SEATS);
@@ -1328,6 +1727,9 @@ impl RoomController {
         state.active_game = Some(active_state);
         state.status = RoomStatus::Playing;
         state.recent_events.clear();
+        state.last_anim_hints.clear();
+        state.last_move_summary = Some(format!("{} started!", descriptor.name));
+        state.last_anim_seq += 1;
 
         self.broadcast_room_updated(state);
         self.broadcast_game_states(state);
@@ -1360,8 +1762,10 @@ impl RoomController {
         }
         state.active_game = None;
         state.status = RoomStatus::Lobby;
+        state.last_anim_hints.clear();
+        state.last_move_summary = None;
 
-        let max_players = self.game_seat_cap(&state.selected_game_id);
+        let max_players = self.game_seat_cap(state.selected_game_id.as_deref());
         let mut player_count = state
             .participants
             .iter()
@@ -1386,6 +1790,24 @@ impl RoomController {
     }
 
     fn commit_game_events(&self, state: &mut RoomState, events: Vec<GameEvent>) {
+        let mut hints = Vec::new();
+        let mut last_summary = None;
+        for event in &events {
+            if !event.animation_hints.is_empty() {
+                hints.extend(event.animation_hints.clone());
+            }
+            if !event.summary.trim().is_empty() {
+                last_summary = Some(event.summary.clone());
+            }
+        }
+        if !hints.is_empty() {
+            state.last_anim_seq += 1;
+            state.last_anim_hints = hints;
+        }
+        if let Some(summary) = last_summary {
+            state.last_move_summary = Some(summary);
+        }
+
         let match_over = state
             .active_game
             .as_ref()
@@ -1492,6 +1914,7 @@ impl RoomController {
         };
         let game_id = game.game_id().to_owned();
         let tv_view = game.project_for_tv_json();
+        let stamped_scene = stamp_table_scene(state, game.project_table_scene());
         let spectator_view = game.project_for_player_json(None);
 
         for conn in state.connections.values() {
@@ -1501,6 +1924,7 @@ impl RoomController {
                     let _ = conn.tx.send(ServerMsg::GameState {
                         game_id: game_id.clone(),
                         view: tv_view.clone(),
+                        table_scene: Some(Box::new(stamped_scene.clone())),
                     });
                 }
                 ConnRole::Player(player_id) => {
@@ -1516,6 +1940,7 @@ impl RoomController {
                     let _ = conn.tx.send(ServerMsg::GameState {
                         game_id: game_id.clone(),
                         view,
+                        table_scene: None,
                     });
                 }
             }
@@ -1525,8 +1950,9 @@ impl RoomController {
     fn publish_tv_snapshot(&self, state: &RoomState) {
         let visual_packs = self.inner.packs.list_summaries();
         let active_pack = state
-            .active_packs
-            .get(&state.selected_game_id)
+            .selected_game_id
+            .as_deref()
+            .and_then(|gid| state.active_packs.get(gid))
             .and_then(|pid| visual_packs.iter().find(|p| &p.id == pid).cloned());
         let snapshot = TvSnapshot {
             host_urls: self.inner.host_urls.clone(),
@@ -1539,7 +1965,10 @@ impl RoomController {
             visual_packs,
             active_pack,
             active_game_view: state.active_game.as_ref().map(|g| g.project_for_tv_json()),
-            table_scene: state.active_game.as_ref().map(|g| g.project_table_scene()),
+            table_scene: state
+                .active_game
+                .as_ref()
+                .map(|g| stamp_table_scene(state, g.project_table_scene())),
             recent_events: state.recent_events.iter().cloned().collect(),
         };
         self.inner.tv_tx.send_replace(snapshot);
@@ -1591,6 +2020,47 @@ impl RoomController {
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+fn stamp_table_scene(state: &RoomState, mut scene: TableSceneSpec) -> TableSceneSpec {
+    if scene.last_move_summary.is_none() {
+        scene.last_move_summary = state.last_move_summary.clone();
+    }
+    scene.animation_seq = state.last_anim_seq;
+    scene.animation_hints = state.last_anim_hints.clone();
+    if scene.current_player_id.is_none() {
+        scene.current_player_id = scene
+            .seats
+            .iter()
+            .find(|s| s.is_active)
+            .map(|s| s.player_id.clone());
+    }
+    if scene.next_player_id.is_none()
+        && scene.seats.len() >= 2
+        && let Some(curr) = scene.current_player_id.as_ref()
+        && let Some(idx) = scene.seats.iter().position(|s| &s.player_id == curr)
+    {
+        let next_idx = match scene.turn_direction {
+            platform_core::TurnDirection::Clockwise => (idx + 1) % scene.seats.len(),
+            platform_core::TurnDirection::CounterClockwise => {
+                (idx + scene.seats.len() - 1) % scene.seats.len()
+            }
+        };
+        scene.next_player_id = Some(scene.seats[next_idx].player_id.clone());
+    }
+    scene
+}
+
+fn detect_avatar_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
     }
 }
 
@@ -1687,7 +2157,9 @@ fn pick_unused_avatar(participants: &[Participant], seq: u64) -> AvatarId {
 }
 
 fn next_seed() -> u64 {
-    OsRng.next_u64()
+    SysRng
+        .try_next_u64()
+        .expect("operating system random number generator failed")
 }
 
 /// Generates a random 4-letter uppercase room code (omitting ambiguous `I` and `O`).
@@ -1708,7 +2180,7 @@ pub fn generate_room_code(override_code: Option<&str>) -> RoomCode {
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
     let mut code = String::with_capacity(4);
     for _ in 0..4 {
-        let idx = (OsRng.next_u64() as usize) % ALPHABET.len();
+        let idx = (next_seed() as usize) % ALPHABET.len();
         code.push(ALPHABET[idx] as char);
     }
     RoomCode(code)

@@ -89,6 +89,7 @@ pub struct ServerHandle {
     pub sfx_rx: broadcast::Receiver<SfxCue>,
     pub host_cmd_tx: mpsc::UnboundedSender<HostCommand>,
     pub packs: PackStore,
+    pub avatar_photos: room::AvatarPhotoMap,
     shutdown_tx: watch::Sender<bool>,
     server_task: JoinHandle<()>,
     bot_task: JoinHandle<()>,
@@ -126,6 +127,7 @@ pub struct ThreadedServer {
     sfx_rx: broadcast::Receiver<SfxCue>,
     host_cmd_tx: mpsc::UnboundedSender<HostCommand>,
     packs: PackStore,
+    avatar_photos: room::AvatarPhotoMap,
     shutdown_tx: Option<oneshot::Sender<()>>,
     thread: Option<ThreadJoinHandle<()>>,
 }
@@ -158,6 +160,16 @@ impl ThreadedServer {
     /// Reads an asset file (e.g. `"cards/rank_0.png"`) directly from an installed Visual Pack.
     pub fn read_pack_asset(&self, pack_id: &str, rel_path: &str) -> Option<Vec<u8>> {
         self.packs.read_asset(pack_id, rel_path).map(|(b, _)| b)
+    }
+
+    /// Reads a player's uploaded avatar selfie photo directly from in-memory room storage.
+    pub fn read_avatar_photo(
+        &self,
+        player_id: &platform_core::PlayerId,
+    ) -> Option<(Vec<u8>, &'static str)> {
+        let map = self.avatar_photos.read().unwrap_or_else(|p| p.into_inner());
+        map.get(player_id)
+            .map(|p| (p.bytes.clone(), p.content_type))
     }
 
     /// Submits a privileged [`HostCommand`] from the local TV UI into the room server.
@@ -247,6 +259,7 @@ pub async fn start_server(config: ServerConfig) -> Result<ServerHandle, ServerEr
         bot_delay_ms: config.bot_delay_ms,
     });
 
+    let avatar_photos = room.avatar_photos_handle();
     let router = http::build_router(room.clone(), config.web_dir);
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     let (host_cmd_tx, mut host_cmd_rx) = mpsc::unbounded_channel::<HostCommand>();
@@ -336,6 +349,7 @@ pub async fn start_server(config: ServerConfig) -> Result<ServerHandle, ServerEr
         sfx_rx,
         host_cmd_tx,
         packs,
+        avatar_photos,
         shutdown_tx,
         server_task,
         bot_task,
@@ -384,6 +398,7 @@ pub fn spawn_server_thread(config: ServerConfig) -> Result<ThreadedServer, Serve
                     sfx_rx: handle.sfx_rx.resubscribe(),
                     host_cmd_tx: handle.host_cmd_tx.clone(),
                     packs: handle.packs.clone(),
+                    avatar_photos: handle.avatar_photos.clone(),
                 };
 
                 if ready_tx.send(Ok(init_msg)).is_err() {
@@ -409,6 +424,7 @@ pub fn spawn_server_thread(config: ServerConfig) -> Result<ThreadedServer, Serve
         sfx_rx: startup.sfx_rx,
         host_cmd_tx: startup.host_cmd_tx,
         packs: startup.packs,
+        avatar_photos: startup.avatar_photos,
         shutdown_tx: Some(shutdown_tx),
         thread: Some(thread),
     })
@@ -424,4 +440,5 @@ struct ThreadedStartup {
     sfx_rx: broadcast::Receiver<SfxCue>,
     host_cmd_tx: mpsc::UnboundedSender<HostCommand>,
     packs: PackStore,
+    avatar_photos: room::AvatarPhotoMap,
 }

@@ -5,7 +5,7 @@ use crate::types::{
     PlayedCard, ShapeshifterChoice, WizardAction, WizardCard, WizardPhase, WizardSuit,
 };
 use platform_core::PlayerId;
-use rand::Rng;
+use rand::RngExt;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 
@@ -130,7 +130,7 @@ pub fn bot_decide(
                     -50.0 - card_power_cost(card, state.trump_suit, declared_suit, shapeshifter_as)
                 };
 
-                score += rng.gen_range(0.0..0.05);
+                score += rng.random_range(0.0..0.05);
 
                 if score > best_score {
                     best_score = score;
@@ -156,7 +156,7 @@ pub fn bot_decide(
             let mut best_score = f32::NEG_INFINITY;
             for (idx, &card) in state.hands[bot_idx].iter().enumerate() {
                 let value = card_retention_value(card, state.trump_suit);
-                let score = if needs_tricks { -value } else { value } + rng.gen_range(0.0..0.05);
+                let score = if needs_tricks { -value } else { value } + rng.random_range(0.0..0.05);
                 if score > best_score {
                     best_score = score;
                     best_idx = idx;
@@ -214,7 +214,7 @@ fn pick_strongest_suit(
         .into_iter()
         .filter(|&s| weights[suit_index(s)] == max_weight)
         .collect();
-    Some(tied[rng.gen_range(0..tied.len())])
+    Some(tied[rng.random_range(0..tied.len())])
 }
 
 fn suit_index(suit: WizardSuit) -> usize {
@@ -279,7 +279,7 @@ fn choose_card_options(
                     .into_iter()
                     .filter(|&s| Some(s) != trump_suit)
                     .collect();
-                Some(non_trump[rng.gen_range(0..non_trump.len())])
+                Some(non_trump[rng.random_range(0..non_trump.len())])
             };
             (suit, None)
         }

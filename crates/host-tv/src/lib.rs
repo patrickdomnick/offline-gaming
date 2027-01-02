@@ -5,10 +5,14 @@
 //! graphics tiers (`Low`, `Medium`, `High`, and optional `SolariPathTracing`), live
 //! Visual Pack theming/textures, and a game-agnostic lobby/HUD overlay with a pure-Rust QR texture.
 
+pub mod audio;
 pub mod bridge;
+pub mod gamepad;
 pub mod graphics;
 pub mod qr;
 pub mod scene;
+pub mod settings;
+pub mod themes;
 pub mod ui;
 
 use bevy::app::ScheduleRunnerPlugin;
@@ -22,7 +26,7 @@ use offline_gaming_server::ThreadedServer;
 use qr::QrTextureCache;
 use scene::{
     CardMaterialCache, StudioThemeState, animate_studio_entities, setup_studio_scene,
-    sync_graphics_tier, sync_studio_theme, sync_table_entities,
+    sync_graphics_tier, sync_studio_theme, sync_table_entities, update_studio_camera,
 };
 use std::io::Write;
 use std::path::PathBuf;
@@ -30,8 +34,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use ui::{
-    TvUiState, handle_tv_shortcuts, setup_tv_ui, sync_tv_hud_ui, sync_tv_lobby_extras_ui,
-    sync_tv_lobby_main_ui, sync_tv_podium_ui, sync_tv_rules_drawer_ui, sync_tv_top_bar_ui,
+    TvUiState, handle_gamepad_ui_actions, handle_tv_shortcuts, setup_tv_ui, sync_tv_controller_ui,
+    sync_tv_hud_ui, sync_tv_lobby_extras_ui, sync_tv_lobby_main_ui, sync_tv_podium_ui,
+    sync_tv_rules_drawer_ui, sync_tv_settings_ui, sync_tv_top_bar_ui,
 };
 
 /// Optional automated smoke-capture configuration for GPU E2E runs.
@@ -205,8 +210,11 @@ pub fn run_windowed(
     add_optional_solari_plugins(&mut app, graphics_pref);
 
     app.add_message::<SfxCueMessage>();
+    app.add_message::<gamepad::TvUiActionMessage>();
     app.insert_resource(ShutdownSignal(stop_flag));
     app.insert_resource(GraphicsSettings::new(graphics_pref));
+    app.insert_resource(settings::HostSettings::load());
+    app.init_resource::<gamepad::GamepadStatus>();
     app.init_resource::<StudioThemeState>();
     app.init_resource::<CardMaterialCache>();
     app.insert_resource(LatestTvState::from_snapshot(initial_snapshot));
@@ -214,12 +222,16 @@ pub fn run_windowed(
     app.init_resource::<QrTextureCache>();
     app.init_resource::<TvUiState>();
 
+    audio::register_audio(&mut app);
+
     app.add_systems(Startup, (setup_studio_scene, setup_tv_ui));
     app.add_systems(
         Update,
         (
             check_shutdown_signal,
+            gamepad::poll_gamepads,
             handle_tv_shortcuts,
+            handle_gamepad_ui_actions.after(gamepad::poll_gamepads),
             sync_graphics_tier.after(handle_tv_shortcuts),
             poll_server_state,
             sync_studio_theme.after(poll_server_state),
@@ -227,14 +239,22 @@ pub fn run_windowed(
             animate_studio_entities
                 .after(sync_table_entities)
                 .after(sync_studio_theme),
+            update_studio_camera.after(sync_table_entities),
             sync_tv_top_bar_ui
                 .after(poll_server_state)
                 .after(sync_graphics_tier),
             sync_tv_rules_drawer_ui.after(poll_server_state),
+            sync_tv_settings_ui
+                .after(handle_tv_shortcuts)
+                .after(handle_gamepad_ui_actions),
+            sync_tv_controller_ui
+                .after(gamepad::poll_gamepads)
+                .after(sync_graphics_tier),
             sync_tv_lobby_main_ui.after(poll_server_state),
             sync_tv_lobby_extras_ui.after(poll_server_state),
             sync_tv_hud_ui.after(poll_server_state),
             sync_tv_podium_ui.after(poll_server_state),
+            #[cfg(not(feature = "desktop-audio"))]
             handle_sfx_cues.after(poll_server_state),
         ),
     );
@@ -312,12 +332,15 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         app.add_message::<SfxCueMessage>();
+        app.add_message::<gamepad::TvUiActionMessage>();
         app.insert_resource(ShutdownSignal(Arc::new(AtomicBool::new(false))));
         app.init_resource::<ButtonInput<KeyCode>>();
         app.init_resource::<Assets<Image>>();
         app.init_resource::<Assets<Mesh>>();
         app.init_resource::<Assets<StandardMaterial>>();
         app.insert_resource(GraphicsSettings::new(GraphicsPreference::High));
+        app.init_resource::<settings::HostSettings>();
+        app.init_resource::<gamepad::GamepadStatus>();
         app.init_resource::<StudioThemeState>();
         app.init_resource::<CardMaterialCache>();
         app.insert_resource(LatestTvState::from_snapshot(initial_snapshot));
@@ -329,7 +352,9 @@ mod tests {
             Update,
             (
                 check_shutdown_signal,
+                gamepad::poll_gamepads,
                 handle_tv_shortcuts,
+                handle_gamepad_ui_actions.after(gamepad::poll_gamepads),
                 sync_graphics_tier.after(handle_tv_shortcuts),
                 poll_server_state,
                 sync_studio_theme.after(poll_server_state),
@@ -337,10 +362,17 @@ mod tests {
                 animate_studio_entities
                     .after(sync_table_entities)
                     .after(sync_studio_theme),
+                update_studio_camera.after(sync_table_entities),
                 sync_tv_top_bar_ui
                     .after(poll_server_state)
                     .after(sync_graphics_tier),
                 sync_tv_rules_drawer_ui.after(poll_server_state),
+                sync_tv_settings_ui
+                    .after(handle_tv_shortcuts)
+                    .after(handle_gamepad_ui_actions),
+                sync_tv_controller_ui
+                    .after(gamepad::poll_gamepads)
+                    .after(sync_graphics_tier),
                 sync_tv_lobby_main_ui.after(poll_server_state),
                 sync_tv_lobby_extras_ui.after(poll_server_state),
                 sync_tv_hud_ui.after(poll_server_state),

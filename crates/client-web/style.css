@@ -2387,3 +2387,427 @@ button:disabled {
   max-width: 82px;
   text-align: center;
 }
+
+/* =====================================================================
+ * v0.4.0 Studio Polish: Per-Game Design Languages, Character Customizer,
+ * Global Settings Modal, Collapsed Packs Accordion, Catan-style TV HUD
+ * ===================================================================== */
+
+html[data-game-theme="cabo"] {
+  --bg-deep: #0b1e2e;
+  --accent-color: #20d4ff;
+  --table-felt: #103b52;
+  --panel-border: rgba(32, 212, 255, 0.36);
+}
+html[data-game-theme="uno"] {
+  --bg-deep: #241046;
+  --accent-color: #ffb703;
+  --table-felt: #5a2ca0;
+  --panel-border: rgba(255, 183, 3, 0.42);
+}
+html[data-game-theme="flip7"] {
+  --bg-deep: #0c2b26;
+  --accent-color: #2ee59d;
+  --table-felt: #145348;
+  --panel-border: rgba(46, 229, 157, 0.40);
+}
+html[data-game-theme="flip7-vengeance"] {
+  --bg-deep: #2b0f18;
+  --accent-color: #ff6b35;
+  --table-felt: #591c2b;
+  --panel-border: rgba(255, 107, 53, 0.44);
+}
+html[data-game-theme="nope"] {
+  --bg-deep: #1b172e;
+  --accent-color: #ef476f;
+  --table-felt: #3a2359;
+  --panel-border: rgba(239, 71, 111, 0.44);
+}
+html[data-game-theme="skyjo"] {
+  --bg-deep: #112a3d;
+  --accent-color: #56cfe1;
+  --table-felt: #1f5c78;
+  --panel-border: rgba(86, 207, 225, 0.42);
+}
+html[data-game-theme="exploding-kittens"] {
+  --bg-deep: #2a120d;
+  --accent-color: #ff9f1c;
+  --table-felt: #5f2414;
+  --panel-border: rgba(255, 159, 28, 0.44);
+}
+html[data-game-theme="wizard"] {
+  --bg-deep: #131338;
+  --accent-color: #b197fc;
+  --table-felt: #262266;
+  --panel-border: rgba(177, 151, 252, 0.44);
+}
+
+/* Per-game stylized selector tiles */
+.game-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-bottom: 4px;
+}
+.game-tile-emblem {
+  font-size: 1.3rem;
+  line-height: 1;
+}
+.game-tile[data-game-card="cabo"] {
+  background: linear-gradient(135deg, rgba(16, 59, 82, 0.92), rgba(11, 30, 46, 0.95));
+  border-color: rgba(32, 212, 255, 0.35);
+}
+.game-tile[data-game-card="uno"] {
+  background: linear-gradient(135deg, rgba(90, 44, 160, 0.92), rgba(46, 17, 89, 0.95));
+  border-color: rgba(255, 183, 3, 0.42);
+}
+.game-tile[data-game-card="flip7"] {
+  background: linear-gradient(135deg, rgba(20, 83, 72, 0.92), rgba(12, 43, 38, 0.95));
+  border-color: rgba(46, 229, 157, 0.4);
+}
+.game-tile[data-game-card="flip7-vengeance"] {
+  background: linear-gradient(135deg, rgba(89, 28, 43, 0.92), rgba(43, 15, 24, 0.95));
+  border-color: rgba(255, 107, 53, 0.44);
+}
+.game-tile[data-game-card="nope"] {
+  background: linear-gradient(135deg, rgba(64, 24, 72, 0.92), rgba(27, 23, 46, 0.95));
+  border-color: rgba(239, 71, 111, 0.44);
+}
+.game-tile[data-game-card="skyjo"] {
+  background: linear-gradient(135deg, rgba(31, 92, 120, 0.92), rgba(17, 42, 61, 0.95));
+  border-color: rgba(86, 207, 225, 0.42);
+}
+.game-tile[data-game-card="exploding-kittens"] {
+  background: linear-gradient(135deg, rgba(95, 36, 20, 0.92), rgba(42, 18, 13, 0.95));
+  border-color: rgba(255, 159, 28, 0.44);
+}
+.game-tile[data-game-card="wizard"] {
+  background: linear-gradient(135deg, rgba(38, 34, 102, 0.92), rgba(19, 19, 56, 0.95));
+  border-color: rgba(177, 151, 252, 0.44);
+}
+
+/* Collapsed Visual Packs accordion at bottom of lobby */
+.packs-accordion {
+  margin-top: 8px;
+}
+.accordion-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(20, 14, 48, 0.72);
+  color: var(--text-soft);
+  font-size: 0.86rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.accordion-toggle:hover {
+  border-color: var(--accent-color, #00d4ff);
+  color: #fff;
+}
+.packs-accordion .pack-manager {
+  margin-top: 8px;
+}
+
+/* PlayLink-style Character Avatar & Customizer */
+.char-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 2.5px solid var(--accent-color, #00d4ff);
+  background: #171333;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.char-avatar.avatar-xs { width: 28px; height: 28px; }
+.char-avatar.avatar-sm { width: 38px; height: 38px; }
+.char-avatar.avatar-md { width: 48px; height: 48px; }
+.char-avatar.avatar-lg { width: 64px; height: 64px; }
+.char-avatar.avatar-xl { width: 78px; height: 78px; border-width: 3px; }
+.char-avatar-svg,
+.char-avatar-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.customizer-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.customizer-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: rgba(15, 11, 38, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.customizer-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.selfie-upload-btn {
+  cursor: pointer;
+}
+.customizer-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(15, 11, 38, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.cust-color-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.cust-color-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--text-soft);
+}
+.cust-color-field input[type="color"] {
+  width: 32px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+.cust-cycle-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+/* Global Settings Modal */
+.settings-backdrop {
+  z-index: 90;
+}
+.settings-card {
+  width: min(94vw, 420px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.settings-toggle-row,
+.settings-slider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+.settings-slider-row input[type="range"] {
+  width: 140px;
+  accent-color: var(--accent-color, #00d4ff);
+}
+.settings-btn-row {
+  display: flex;
+  gap: 8px;
+}
+
+/* Catan-style Horizontal TV Player HUD */
+.tv-hud-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.tv-catan-hud {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+}
+.hud-strip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+.hud-banners {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  flex: 1;
+}
+.hud-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px 5px 6px;
+  border-radius: 999px;
+  background: rgba(16, 12, 42, 0.85);
+  border: 2px solid color-mix(in srgb, var(--hud-color, #00d4ff) 45%, transparent);
+  transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+}
+.hud-banner.is-active {
+  border-color: var(--hud-color, #ffd166);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--hud-color, #ffd166) 65%, transparent);
+  transform: scale(1.06);
+}
+.hud-banner.is-next {
+  border-style: dashed;
+  border-color: #ffd166;
+}
+.hud-banner-meta {
+  display: flex;
+  flex-direction: column;
+}
+.hud-banner-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.82rem;
+  font-weight: 900;
+}
+.hud-banner-sub {
+  font-size: 0.68rem;
+  color: var(--text-soft);
+}
+.hud-tag {
+  font-size: 0.58rem;
+  font-weight: 900;
+  padding: 1px 6px;
+  border-radius: 999px;
+  letter-spacing: 0.04em;
+}
+.hud-tag-turn { background: #ffd166; color: #161133; }
+.hud-tag-next { background: rgba(255, 209, 102, 0.2); color: #ffd166; border: 1px solid #ffd166; }
+.hud-dir-pill {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(20, 14, 48, 0.88);
+  border: 1.5px solid var(--accent-color, #00d4ff);
+  font-size: 0.78rem;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.hud-move-pill {
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(12, 10, 32, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #fff;
+  text-align: center;
+}
+
+/* TV card-focused arena & UNO-style glowing turn arrows */
+.tv-arena-grid.tv-card-focus {
+  grid-template-columns: 1fr;
+}
+.tv-turn-ring-wrap {
+  position: relative;
+  padding: 18px 34px;
+  border-radius: 999px;
+}
+.tv-turn-arrows {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 2.5px dashed color-mix(in srgb, var(--accent-color, #00d4ff) 55%, transparent);
+  box-shadow: 0 0 28px color-mix(in srgb, var(--accent-color, #00d4ff) 32%, transparent);
+  pointer-events: none;
+  animation: tv-ring-pulse 3.2s ease-in-out infinite;
+}
+.tv-catalog-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tv-bottom-rules {
+  justify-content: center;
+  margin-top: 8px;
+}
+
+@keyframes tv-ring-pulse {
+  0%, 100% { opacity: 0.55; transform: scale(1); }
+  50% { opacity: 0.95; transform: scale(1.02); }
+}
+
+@keyframes card-pop-in {
+  0% { opacity: 0; transform: translateY(-16px) scale(0.92); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.card-pop-anim {
+  animation: card-pop-in 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reduced-motion *,
+.reduced-motion *::before,
+.reduced-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* Narrow mobile header tightening to prevent ROOM badge overlapping LIVE indicator */
+@media (max-width: 430px) {
+  .phone-header {
+    gap: 6px;
+    padding: 8px 10px;
+  }
+  .header-brand {
+    gap: 6px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .mini-logo {
+    font-size: 0.72rem;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+  .room-code-pill {
+    font-size: 0.66rem;
+    padding: 3px 7px;
+    white-space: nowrap;
+  }
+  .header-actions {
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .conn-badge {
+    font-size: 0.62rem;
+    padding: 3px 6px;
+    gap: 4px;
+  }
+  .icon-btn {
+    width: 30px;
+    height: 30px;
+    padding: 5px;
+  }
+}
+
+.roster-row.is-combine-source {
+  border-color: #ffd166;
+  box-shadow: 0 0 14px rgba(255, 209, 102, 0.45);
+}

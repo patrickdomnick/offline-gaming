@@ -1,5 +1,6 @@
 use crate::{
-    GameDescriptor, PlayerId, PlayerInfo, RevealReason, RuleValue, SfxCue, TableSceneSpec,
+    GameDescriptor, PlayerId, PlayerInfo, RevealReason, RuleValue, SceneAnimationHint, SfxCue,
+    TableSceneSpec,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
@@ -52,6 +53,7 @@ pub struct GameEvent {
     pub summary: String,
     pub sfx: SfxCue,
     pub private_reveal: Option<PrivateRevealEvent>,
+    pub animation_hints: Vec<SceneAnimationHint>,
 }
 
 impl GameEvent {
@@ -60,6 +62,7 @@ impl GameEvent {
             summary: summary.into(),
             sfx,
             private_reveal: None,
+            animation_hints: Vec::new(),
         }
     }
 
@@ -72,7 +75,18 @@ impl GameEvent {
             summary: summary.into(),
             sfx,
             private_reveal: Some(reveal),
+            animation_hints: Vec::new(),
         }
+    }
+
+    pub fn with_animation(mut self, hint: SceneAnimationHint) -> Self {
+        self.animation_hints.push(hint);
+        self
+    }
+
+    pub fn with_animations(mut self, hints: Vec<SceneAnimationHint>) -> Self {
+        self.animation_hints.extend(hints);
+        self
     }
 }
 

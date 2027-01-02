@@ -181,8 +181,16 @@ export async function runCaboE2E({ browser, baseUrl, screenshotDir }) {
     await joinPlayer(alicePage, baseUrl, 'Alice', 0);
     await joinPlayer(bobPage, baseUrl, 'Bob', 1);
     assert.equal((await alicePage.getByTestId('room-code').innerText()).includes(tvRoomCode), true);
-    await waitForTestId(alicePage, 'start-game-btn');
+    await waitForTestId(alicePage, 'game-selector-grid');
+    assert.equal(await isVisible(alicePage, 'house-rules-panel'), false, 'No house rules should show before selecting a game');
+    assert.equal(await isVisible(alicePage, 'visual-pack-manager'), false, 'Visual Packs should start collapsed');
     assert.equal(await isVisible(bobPage, 'start-game-btn'), false, 'Bob must not have Host controls');
+    metrics.checks.push('no_preselected_game_menu_ok');
+
+    // Select CABO -> House Rules appear only for CABO
+    await alicePage.getByTestId('game-select-cabo').click();
+    await waitForTestId(alicePage, 'house-rules-panel');
+    await waitForTestId(alicePage, 'start-game-btn');
     metrics.checks.push('auto_host_first_phone_ok');
 
     // 3. Schema-driven rule editor + custom preset save & API persistence

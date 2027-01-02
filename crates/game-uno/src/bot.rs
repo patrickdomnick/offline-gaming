@@ -1,7 +1,7 @@
 use crate::engine::{UnoGame, UnoState};
 use crate::types::{UnoAction, UnoCardKind, UnoCardView, UnoColor, UnoPhase, UnoPlayerView};
 use platform_core::{GameModule, PlayerId};
-use rand::Rng;
+use rand::RngExt;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 
@@ -27,7 +27,8 @@ pub fn bot_decide(state: &mut UnoState, bot_id: &PlayerId, rng_seed: u64) -> Opt
 
     // Out-of-turn Jump-In when enabled and eligible.
     if &view.active_player_id != bot_id {
-        if !view.jump_in_indices.is_empty() && (view.viewer_hand.len() <= 2 || rng.gen_bool(0.5)) {
+        if !view.jump_in_indices.is_empty() && (view.viewer_hand.len() <= 2 || rng.random_bool(0.5))
+        {
             return Some(UnoAction::JumpIn {
                 card_index: view.jump_in_indices[0],
             });
@@ -139,7 +140,7 @@ fn select_best_card(view: &UnoPlayerView, bot_id: &PlayerId, rng: &mut ChaCha8Rn
         };
 
         // Tiny deterministic jitter to diversify otherwise tied choices.
-        score += rng.gen_range(0..=2);
+        score += rng.random_range(0..=2);
 
         if score > best_score {
             best_score = score;
@@ -165,7 +166,7 @@ fn pick_best_color(hand: &[UnoCardView], excluding_idx: usize, rng: &mut ChaCha8
         .into_iter()
         .filter(|&c| counts[color_idx(c)] == max_count)
         .collect();
-    tied[rng.gen_range(0..tied.len())]
+    tied[rng.random_range(0..tied.len())]
 }
 
 fn pick_best_swap_target(view: &UnoPlayerView, bot_id: &PlayerId) -> Option<PlayerId> {

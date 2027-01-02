@@ -35,6 +35,16 @@ impl ServerBridge {
             .and_then(|server| server.read_pack_asset(pack_id, rel_path))
     }
 
+    /// Reads a player's uploaded selfie photo from in-memory room storage.
+    pub fn read_avatar_photo(
+        &self,
+        player_id: &platform_core::PlayerId,
+    ) -> Option<(Vec<u8>, &'static str)> {
+        self.server
+            .as_ref()
+            .and_then(|server| server.read_avatar_photo(player_id))
+    }
+
     pub fn send_host_command(&self, cmd: HostCommand) -> Result<(), String> {
         match &self.server {
             Some(server) => server.send_host_command(cmd),
@@ -94,10 +104,8 @@ impl LatestTvState {
         if let Some(pack) = snapshot.active_pack.as_ref() {
             return Some(pack);
         }
-        let pack_id = snapshot
-            .room
-            .active_packs
-            .get(&snapshot.room.selected_game_id)?;
+        let gid = snapshot.room.selected_game_id.as_deref()?;
+        let pack_id = snapshot.room.active_packs.get(gid)?;
         snapshot.visual_packs.iter().find(|p| &p.id == pack_id)
     }
 
@@ -119,9 +127,7 @@ impl LatestTvState {
 
     /// Returns the currently selected game ID.
     pub fn selected_game_id(&self) -> Option<&str> {
-        self.snapshot
-            .as_ref()
-            .map(|s| s.room.selected_game_id.as_str())
+        self.snapshot.as_ref()?.room.selected_game_id.as_deref()
     }
 
     /// Resolves the effective display title, honoring active Visual Pack `strings.game_title`.
@@ -159,15 +165,13 @@ pub fn resolve_game_title(
     {
         return title.to_owned();
     }
-    if let Some(desc) = snapshot
-        .game_catalog
-        .iter()
-        .find(|g| g.id == snapshot.room.selected_game_id)
-    {
-        return desc.name.clone();
-    }
-    if !snapshot.room.selected_game_id.trim().is_empty() {
-        return snapshot.room.selected_game_id.to_uppercase();
+    if let Some(gid) = snapshot.room.selected_game_id.as_deref() {
+        if let Some(desc) = snapshot.game_catalog.iter().find(|g| g.id == gid) {
+            return desc.name.clone();
+        }
+        if !gid.trim().is_empty() {
+            return gid.to_uppercase();
+        }
     }
     "Offline Gaming Arena".to_owned()
 }

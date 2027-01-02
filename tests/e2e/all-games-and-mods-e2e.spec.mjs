@@ -372,7 +372,7 @@ async function setupRoomSession({ browser, baseUrl, errors, externalRequests, bo
   await alicePage.getByTestId('avatar-option-0').click();
   await alicePage.getByTestId('join-btn').click();
   await waitForTestId(alicePage, 'room-code');
-  await waitForTestId(alicePage, 'start-game-btn');
+  await waitForTestId(alicePage, 'game-selector-grid');
 
   for (let i = 0; i < bots; i++) {
     await alicePage.getByTestId('add-bot-btn').click();
@@ -430,14 +430,16 @@ async function testVisualPackLifecycle({ browser, spawnServer, screenshotDir, me
     });
     const { alicePage, tvPage } = session1;
 
-    // Verify 8-game picker exposes all 8 game tiles.
+    // Verify 8-game picker exposes all 8 game tiles and packs start collapsed.
     await waitForTestId(alicePage, 'game-selector-grid');
     for (const gid of ['cabo', 'uno', 'flip7', 'flip7-vengeance', 'nope', 'skyjo', 'exploding-kittens', 'wizard']) {
       await waitForTestId(alicePage, `game-select-${gid}`);
     }
+    assert.equal(await isVisible(alicePage, 'visual-pack-manager'), false, 'Visual packs should start collapsed');
     metrics.checks.push('lobby_8_game_picker_ok');
 
-    // Upload Visual Pack via Host Lobby <input type="file" data-testid="pack-upload-input">.
+    // Expand collapsed Visual Packs section at the bottom, then upload Visual Pack.
+    await alicePage.getByTestId('visual-packs-toggle').click();
     await waitForTestId(alicePage, 'visual-pack-manager');
     await alicePage.getByTestId('pack-upload-input').setInputFiles(zipPath);
     const statusLoc = await waitForTestId(alicePage, 'pack-status');
@@ -520,28 +522,31 @@ async function testVisualPackLifecycle({ browser, spawnServer, screenshotDir, me
       ['Phone UNO Mod Stage', alicePage],
       ['TV UNO Mod Stage', tvPage],
     ]) {
-      await page.waitForFunction(
+      const reportHandle = await page.waitForFunction(
         () => {
-          const imgs = Array.from(document.querySelectorAll('img.mod-card-img'));
-          return imgs.length > 0 && imgs.every((img) => img.complete && img.naturalWidth > 0);
+          const imgs = Array.from(document.querySelectorAll('img.mod-card-img')).map((img) => ({
+            key: img.getAttribute('data-mod-card-key'),
+            pack: img.getAttribute('data-mod-pack'),
+            complete: img.complete,
+            naturalWidth: img.naturalWidth,
+          }));
+          if (
+            imgs.length === 0 ||
+            !imgs.every((i) => i.pack === 'neon-mod' && i.complete && i.naturalWidth > 0)
+          ) {
+            return null;
+          }
+          const s = getComputedStyle(document.documentElement);
+          return {
+            imgs,
+            accent: s.getPropertyValue('--accent-color').trim().toLowerCase(),
+            felt: s.getPropertyValue('--felt-color').trim().toLowerCase(),
+          };
         },
         null,
         { timeout: 10000 }
       );
-      const report = await page.evaluate(() => {
-        const imgs = Array.from(document.querySelectorAll('img.mod-card-img')).map((img) => ({
-          key: img.getAttribute('data-mod-card-key'),
-          pack: img.getAttribute('data-mod-pack'),
-          complete: img.complete,
-          naturalWidth: img.naturalWidth,
-        }));
-        const s = getComputedStyle(document.documentElement);
-        return {
-          imgs,
-          accent: s.getPropertyValue('--accent-color').trim().toLowerCase(),
-          felt: s.getPropertyValue('--felt-color').trim().toLowerCase(),
-        };
-      });
+      const report = await reportHandle.jsonValue();
       assert(report.imgs.length > 0, `${label}: expected mod-card-img elements`);
       assert(
         report.imgs.every((i) => i.pack === 'neon-mod' && i.complete && i.naturalWidth > 0),
@@ -576,6 +581,10 @@ async function testVisualPackLifecycle({ browser, spawnServer, screenshotDir, me
       bots: 0,
     });
     const { alicePage } = session2;
+    await alicePage.getByTestId('game-select-uno').click();
+    await alicePage.waitForTimeout(150);
+    await alicePage.getByTestId('visual-packs-toggle').click();
+    await waitForTestId(alicePage, 'visual-pack-manager');
     await alicePage.getByTestId('pack-select-neon-mod').click();
     await alicePage.waitForFunction(
       () => document.documentElement.getAttribute('data-active-pack') === 'neon-mod',

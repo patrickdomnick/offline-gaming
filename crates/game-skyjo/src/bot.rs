@@ -1,7 +1,7 @@
 use crate::engine::{GridSlot, SkyjoState};
 use crate::types::{GRID_COLS, GRID_SIZE, SkyjoAction, SkyjoPhase, TurnStage};
 use platform_core::PlayerId;
-use rand::Rng;
+use rand::RngExt;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 
@@ -191,10 +191,10 @@ impl BotObservation {
                 })
                 .collect();
             if !pair_targets.is_empty() {
-                return Some(pair_targets[rng.gen_range(0..pair_targets.len())]);
+                return Some(pair_targets[rng.random_range(0..pair_targets.len())]);
             }
         }
-        Some(hidden[rng.gen_range(0..hidden.len())])
+        Some(hidden[rng.random_range(0..hidden.len())])
     }
 
     /// Picks a hidden slot for placing a kept card, avoiding columns that already have a pair.
@@ -227,10 +227,10 @@ impl BotObservation {
                 })
                 .collect();
             if !non_pair_hidden.is_empty() {
-                return Some(non_pair_hidden[rng.gen_range(0..non_pair_hidden.len())]);
+                return Some(non_pair_hidden[rng.random_range(0..non_pair_hidden.len())]);
             }
         }
-        Some(hidden[rng.gen_range(0..hidden.len())])
+        Some(hidden[rng.random_range(0..hidden.len())])
     }
 }
 
@@ -269,7 +269,7 @@ pub fn bot_decide(state: &mut SkyjoState, bot_id: &PlayerId, rng_seed: u64) -> O
             } else {
                 &distinct_col
             };
-            let pick = pool[rng.gen_range(0..pool.len())];
+            let pick = pool[rng.random_range(0..pool.len())];
             Some(SkyjoAction::RevealInitial { slot_index: pick })
         }
         SkyjoPhase::Playing => {

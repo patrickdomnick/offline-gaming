@@ -1,6 +1,6 @@
 use crate::{
-    AvatarId, GameDescriptor, PlayerId, PlayerRole, RevealedCard, RoomCode, RulePreset, RuleValue,
-    SessionToken, TableSceneSpec, VisualPackSummary,
+    AvatarId, GameDescriptor, PlayerAvatar, PlayerId, PlayerRole, RevealedCard, RoomCode,
+    RulePreset, RuleValue, SessionToken, TableSceneSpec, VisualPackSummary,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -14,6 +14,8 @@ pub struct PlayerInfo {
     pub id: PlayerId,
     pub name: String,
     pub avatar: AvatarId,
+    #[serde(default)]
+    pub avatar_profile: PlayerAvatar,
     pub is_host: bool,
     pub is_bot: bool,
     pub connected: bool,
@@ -35,7 +37,8 @@ pub enum RoomStatus {
 pub struct RoomSnapshot {
     pub room_code: RoomCode,
     pub status: RoomStatus,
-    pub selected_game_id: String,
+    #[serde(default)]
+    pub selected_game_id: Option<String>,
     pub active_rules: BTreeMap<String, RuleValue>,
     pub active_preset_id: Option<String>,
     /// Map of `game_id` -> active Visual Pack ID selected by the Host.
@@ -137,6 +140,8 @@ pub enum ClientMsg {
         name: String,
         avatar: AvatarId,
         #[serde(default)]
+        avatar_profile: Option<PlayerAvatar>,
+        #[serde(default)]
         session_token: Option<SessionToken>,
         #[serde(default)]
         as_tv: bool,
@@ -144,6 +149,8 @@ pub enum ClientMsg {
     UpdateProfile {
         name: String,
         avatar: AvatarId,
+        #[serde(default)]
+        avatar_profile: Option<PlayerAvatar>,
     },
     TransferHost {
         target_player_id: PlayerId,
@@ -161,9 +168,14 @@ pub enum ClientMsg {
     ReplaceWithBot {
         target_player_id: PlayerId,
     },
+    CombinePlayers {
+        primary_player_id: PlayerId,
+        secondary_player_id: PlayerId,
+    },
     SelectGame {
         game_id: String,
     },
+    ClearSelectedGame,
     SelectVisualPack {
         game_id: String,
         #[serde(default)]
@@ -221,6 +233,8 @@ pub enum ServerMsg {
     GameState {
         game_id: String,
         view: serde_json::Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        table_scene: Option<Box<TableSceneSpec>>,
     },
     /// One-shot strictly private card reveal. Never persisted inside re-sent `GameState` views.
     PrivateReveal {
@@ -275,6 +289,7 @@ pub enum HostCommand {
     SelectGame {
         game_id: String,
     },
+    ClearSelectedGame,
     SelectVisualPack {
         game_id: String,
         pack_id: Option<String>,
@@ -295,6 +310,13 @@ pub enum HostCommand {
     },
     KickPlayer {
         target_player_id: PlayerId,
+    },
+    ReplaceWithBot {
+        target_player_id: PlayerId,
+    },
+    CombinePlayers {
+        primary_player_id: PlayerId,
+        secondary_player_id: PlayerId,
     },
     TransferHost {
         target_player_id: PlayerId,

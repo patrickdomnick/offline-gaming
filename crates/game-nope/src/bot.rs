@@ -1,7 +1,7 @@
 use crate::engine::{NopeState, can_draw_from_piles, current_requirement};
 use crate::types::{ActiveRequirement, NopeAction, NopeCard, NopeCardKind, NopeColor, NopePhase};
 use platform_core::PlayerId;
-use rand::Rng;
+use rand::RngExt;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 
@@ -48,7 +48,7 @@ pub fn bot_decide(state: &mut NopeState, bot_id: &PlayerId, rng_seed: u64) -> Op
     if hand.len() >= 4
         && vulnerable_target_exists
         && let Some(idx) = nominate_idx
-        && rng.gen_bool(0.55)
+        && rng.random_bool(0.55)
     {
         return Some(build_nominate_action(idx, hand, &other_active, &mut rng));
     }
@@ -328,7 +328,7 @@ fn build_nominate_action(
         .filter(|(_, c)| *c == min_cards)
         .map(|(id, _)| id)
         .collect();
-    let target = tied_targets[rng.gen_range(0..tied_targets.len())].clone();
+    let target = tied_targets[rng.random_range(0..tied_targets.len())].clone();
 
     // Pick a color the bot holds plentifully in case play cycles back around.
     let color_counts: Vec<(usize, NopeColor)> = NopeColor::ALL
@@ -348,12 +348,12 @@ fn build_nominate_action(
         .filter(|(cnt, _)| *cnt == max_cnt)
         .map(|(_, color)| color)
         .collect();
-    let nominate_color = best_colors[rng.gen_range(0..best_colors.len())];
+    let nominate_color = best_colors[rng.random_range(0..best_colors.len())];
 
     let nominate_count = if min_cards <= 3 {
         3
     } else {
-        rng.gen_range(2..=3)
+        rng.random_range(2..=3)
     };
 
     NopeAction::PlayAction {

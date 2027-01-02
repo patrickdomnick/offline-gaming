@@ -65,41 +65,97 @@ fn play_tone(
 
 /// Plays a pack SFX audio file if provided and valid (`/packs/...`), falling back to
 /// the built-in synthesized Web Audio cue on error or when absent.
+#[allow(dead_code)]
 pub fn play_sfx_with_pack(cue: SfxCue, muted: bool, custom_url: Option<&str>) {
-    if muted {
+    play_sfx_with_volume(cue, muted, 0.85, custom_url);
+}
+
+/// Plays a pack SFX audio file scaled by `volume` (`0.0..=1.0`), falling back to
+/// the built-in synthesized Web Audio cue on error or when absent.
+pub fn play_sfx_with_volume(cue: SfxCue, muted: bool, volume: f32, custom_url: Option<&str>) {
+    let vol = volume.clamp(0.0, 1.0);
+    if muted || vol <= 0.001 {
         return;
     }
     if let Some(url) = custom_url.filter(|u| u.starts_with("/packs/"))
         && let Ok(audio) = HtmlAudioElement::new_with_src(url)
     {
-        audio.set_volume(0.85);
+        audio.set_volume(vol as f64);
         match audio.play() {
             Ok(promise) => {
                 spawn_local(async move {
                     if JsFuture::from(promise).await.is_err() {
-                        play_synth_sfx(cue);
+                        play_synth_sfx(cue, vol);
                     }
                 });
                 return;
             }
             Err(_) => {
-                play_synth_sfx(cue);
+                play_synth_sfx(cue, vol);
                 return;
             }
         }
     }
-    play_synth_sfx(cue);
+    play_synth_sfx(cue, vol);
+}
+
+/// Plays a synthesized narrator alert chime when narrator cues are enabled.
+pub fn play_narrator_chime(muted: bool, enabled: bool) {
+    if muted || !enabled {
+        return;
+    }
+    with_ctx(|ctx| {
+        play_tone(ctx, 523.25, 659.25, 0.0, 0.14, 0.06, OscillatorType::Sine);
+        play_tone(
+            ctx,
+            659.25,
+            783.99,
+            0.11,
+            0.18,
+            0.055,
+            OscillatorType::Triangle,
+        );
+    });
+}
+
+/// Plays a gentle ambience swell chime when ambience volume is raised.
+pub fn play_ambience_preview(muted: bool, volume: f32) {
+    let vol = volume.clamp(0.0, 1.0);
+    if muted || vol <= 0.001 {
+        return;
+    }
+    with_ctx(|ctx| {
+        play_tone(
+            ctx,
+            220.0,
+            220.0,
+            0.0,
+            0.45,
+            0.04 * vol,
+            OscillatorType::Sine,
+        );
+        play_tone(
+            ctx,
+            329.63,
+            329.63,
+            0.08,
+            0.42,
+            0.035 * vol,
+            OscillatorType::Triangle,
+        );
+    });
 }
 
 /// Plays a synthesized studio cue if `muted` is false.
+#[allow(dead_code)]
 pub fn play_sfx(cue: SfxCue, muted: bool) {
     if muted {
         return;
     }
-    play_synth_sfx(cue);
+    play_synth_sfx(cue, 1.0);
 }
 
-fn play_synth_sfx(cue: SfxCue) {
+fn play_synth_sfx(cue: SfxCue, _volume: f32) {
     with_ctx(|ctx| match cue {
         SfxCue::Join => {
             play_tone(ctx, 440.0, 440.0, 0.0, 0.11, 0.08, OscillatorType::Triangle);

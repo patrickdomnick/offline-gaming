@@ -1,7 +1,7 @@
 use crate::engine::CaboState;
 use crate::types::{CaboAction, CaboPhase, CardAbility, TurnStage, card_ability};
 use platform_core::PlayerId;
-use rand::Rng;
+use rand::RngExt;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use std::collections::BTreeMap;
@@ -404,7 +404,7 @@ fn decide_playing(obs: &BotObservation, rng: &mut ChaCha8Rng) -> CaboAction {
             if unknowns.is_empty() {
                 CaboAction::SkipAbility
             } else {
-                let pick = rng.gen_range(0..unknowns.len());
+                let pick = rng.random_range(0..unknowns.len());
                 CaboAction::UsePeekOwn {
                     slot_index: unknowns[pick],
                 }
@@ -415,7 +415,7 @@ fn decide_playing(obs: &BotObservation, rng: &mut ChaCha8Rng) -> CaboAction {
             if unknowns.is_empty() {
                 CaboAction::SkipAbility
             } else {
-                let pick = rng.gen_range(0..unknowns.len());
+                let pick = rng.random_range(0..unknowns.len());
                 let (target_player, slot_index) = unknowns[pick].clone();
                 CaboAction::UseSpyOther {
                     target_player,
@@ -437,7 +437,7 @@ fn decide_playing(obs: &BotObservation, rng: &mut ChaCha8Rng) -> CaboAction {
                 if own_val >= 9 {
                     let unknowns = obs.unknown_other_slots();
                     if !unknowns.is_empty() {
-                        let pick = rng.gen_range(0..unknowns.len());
+                        let pick = rng.random_range(0..unknowns.len());
                         let (target_player, target_slot) = unknowns[pick].clone();
                         return CaboAction::UseSwap {
                             own_slot,
