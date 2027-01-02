@@ -10,14 +10,14 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 platform-core.workspace = true
-game-cabo = { workspace = true, default-features = false }
-game-uno = { workspace = true, default-features = false }
-game-flip7 = { workspace = true, default-features = false }
-game-flip7-vengeance = { workspace = true, default-features = false }
-game-nope = { workspace = true, default-features = false }
-game-skyjo = { workspace = true, default-features = false }
-game-exploding-kittens = { workspace = true, default-features = false }
-game-wizard = { workspace = true, default-features = false }
+game-cabo.workspace = true
+game-uno.workspace = true
+game-flip7.workspace = true
+game-flip7-vengeance.workspace = true
+game-nope.workspace = true
+game-skyjo.workspace = true
+game-exploding-kittens.workspace = true
+game-wizard.workspace = true
 leptos.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true

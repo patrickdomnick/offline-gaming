@@ -39,14 +39,14 @@ repository = "https://github.com/patrickdomnick/offline-gaming"
 
 [workspace.dependencies]
 platform-core = { path = "crates/platform-core" }
-game-cabo = { path = "crates/game-cabo" }
-game-uno = { path = "crates/game-uno" }
-game-flip7 = { path = "crates/game-flip7" }
-game-flip7-vengeance = { path = "crates/game-flip7-vengeance" }
-game-nope = { path = "crates/game-nope" }
-game-skyjo = { path = "crates/game-skyjo" }
-game-exploding-kittens = { path = "crates/game-exploding-kittens" }
-game-wizard = { path = "crates/game-wizard" }
+game-cabo = { path = "crates/game-cabo", default-features = false }
+game-uno = { path = "crates/game-uno", default-features = false }
+game-flip7 = { path = "crates/game-flip7", default-features = false }
+game-flip7-vengeance = { path = "crates/game-flip7-vengeance", default-features = false }
+game-nope = { path = "crates/game-nope", default-features = false }
+game-skyjo = { path = "crates/game-skyjo", default-features = false }
+game-exploding-kittens = { path = "crates/game-exploding-kittens", default-features = false }
+game-wizard = { path = "crates/game-wizard", default-features = false }
 offline-gaming-server = { path = "crates/server" }
 
 serde = { version = "1.0", features = ["derive"] }

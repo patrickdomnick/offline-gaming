@@ -18,18 +18,18 @@
 
 | `GAME_ID` | Display Name | Players | Deck Size | Moddable `card_key`s | Built-In Presets |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `cabo` | **CABO (2nd Edition)** | 2–4 | 52 | 15 | 4 |
-| `uno` | **UNO** | 2–8 | 108 | 55 | 3 |
-| `flip7` | **Flip 7** | 2–8 | 94 | 23 | 4 |
-| `flip7-vengeance` | **Flip 7: With a Vengeance** | 2–8 | 108 | 28 | 4 |
-| `nope` | **NOPE!** | 2–6 | 104 (92 basic) | 37 | 3 |
-| `skyjo` | **Skyjo** | 2–8 | 150 | 16 | 4 |
-| `exploding-kittens` | **Exploding Kittens** | 2–8 | 56 Base / Party Pack (6–8p) | 14 | 3 |
-| `wizard` | **Wizard** | 3–6 | 60 Base / 67 Anniversary | 62 | 4 |
+| `cabo` | **[CABO (2nd Edition)](Game-CABO.md)** | 2–4 | 52 | 15 | 4 |
+| `uno` | **[UNO](Game-UNO.md)** | 2–8 | 108 | 55 | 3 |
+| `flip7` | **[Flip 7](Game-Flip-7.md)** | 2–8 | 94 | 23 | 4 |
+| `flip7-vengeance` | **[Flip 7: With a Vengeance](Game-Flip-7-With-a-Vengeance.md)** | 2–8 | 108 | 28 | 4 |
+| `nope` | **[NOPE!](Game-NOPE.md)** | 2–6 | 104 (92 basic) | 37 | 3 |
+| `skyjo` | **[Skyjo](Game-Skyjo.md)** | 2–8 | 150 | 16 | 4 |
+| `exploding-kittens` | **[Exploding Kittens](Game-Exploding-Kittens.md)** | 2–8 | 56 Base / Party Pack (6–8p) | 14 | 3 |
+| `wizard` | **[Wizard](Game-Wizard.md)** | 3–6 | 60 Base / 67 Anniversary | 62 | 4 |
 
 ---
 
-## 1. `cabo` — CABO (2nd Edition)
+## 1. [`cabo`](Game-CABO.md) — CABO (2nd Edition)
 
 *Bluff, peek, spy, and swap your way to the lowest hand.*
 
@@ -51,7 +51,7 @@ See [CABO Rules & Presets](CABO-Rules-and-Presets.md) for the standalone quick-r
 
 ---
 
-## 2. `uno` — UNO
+## 2. [`uno`](Game-UNO.md) — UNO
 
 *Match colors, stack action cards, swap hands, and shout UNO!*
 
@@ -72,7 +72,7 @@ See [CABO Rules & Presets](CABO-Rules-and-Presets.md) for the standalone quick-r
 
 ---
 
-## 3. `flip7` — Flip 7
+## 3. [`flip7`](Game-Flip-7.md) — Flip 7
 
 *Press your luck to flip seven unique cards without busting.*
 
@@ -89,7 +89,7 @@ See [CABO Rules & Presets](CABO-Rules-and-Presets.md) for the standalone quick-r
 
 ---
 
-## 4. `flip7-vengeance` — Flip 7: With a Vengeance (*Voll Fies*)
+## 4. [`flip7-vengeance`](Game-Flip-7-With-a-Vengeance.md) — Flip 7: With a Vengeance (*Voll Fies*)
 
 *Totally Evil push-your-luck with Zero Lock, negative modifiers, and vicious sabotage.*
 
@@ -114,7 +114,7 @@ See [CABO Rules & Presets](CABO-Rules-and-Presets.md) for the standalone quick-r
 
 ---
 
-## 5. `nope` — NOPE!
+## 5. [`nope`](Game-NOPE.md) — NOPE!
 
 *Keep cards in your hand — hit zero and you're out! Last player standing wins.*
 
@@ -132,7 +132,7 @@ See [CABO Rules & Presets](CABO-Rules-and-Presets.md) for the standalone quick-r
 
 ---
 
-## 6. `skyjo` — Skyjo
+## 6. [`skyjo`](Game-Skyjo.md) — Skyjo
 
 *Flip, swap, clear matching columns, and chase the lowest score.*
 
@@ -150,7 +150,7 @@ See [CABO Rules & Presets](CABO-Rules-and-Presets.md) for the standalone quick-r
 
 ---
 
-## 7. `exploding-kittens` — Exploding Kittens
+## 7. [`exploding-kittens`](Game-Exploding-Kittens.md) — Exploding Kittens
 
 *Draw, defuse, Nope, and sabotage until only one survivor remains.*
 
@@ -173,7 +173,7 @@ See [CABO Rules & Presets](CABO-Rules-and-Presets.md) for the standalone quick-r
 
 ---
 
-## 8. `wizard` — Wizard
+## 8. [`wizard`](Game-Wizard.md) — Wizard
 
 *Predict your exact tricks every round — miss by one and pay the price.*
 

@@ -1,5 +1,7 @@
 # CABO Rules & Presets
 
+> For screenshots, exact rule knob keys, preset IDs, and modding notes, see the dedicated **[CABO (2nd Edition)](Game-CABO.md)** page.
+
 **offline-gaming** ships with **CABO (Official 2nd Edition)** inside `crates/game-cabo`.
 
 ## Goal & Deck

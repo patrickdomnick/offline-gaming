@@ -69,6 +69,15 @@ enum Task {
         #[arg(long, default_value_t = 8080)]
         port: u16,
     },
+    /// Sync docs/wiki/*.md to the GitHub Wiki repository (rewriting relative screenshot URLs).
+    PublishWiki {
+        /// Optional override URL for the wiki Git repository.
+        #[arg(
+            long,
+            default_value = "https://github.com/patrickdomnick/offline-gaming.wiki.git"
+        )]
+        url: String,
+    },
 }
 
 fn main() -> ExitCode {
@@ -108,6 +117,7 @@ fn run_task(root: &Path, task: Task) -> Result<(), String> {
             watch_packs,
             port,
         } => cmd_dev(root, tv, watch_packs, port),
+        Task::PublishWiki { url } => cmd_publish_wiki(root, &url),
     }
 }
 
@@ -491,5 +501,94 @@ fn cmd_dev(root: &Path, tv: bool, watch_packs: bool, port: u16) -> Result<(), St
     if !status.success() {
         return Err(format!("dev host exited with status {status}"));
     }
+    Ok(())
+}
+
+fn cmd_publish_wiki(root: &Path, url: &str) -> Result<(), String> {
+    const RAW_SHOTS_BASE: &str = "https://raw.githubusercontent.com/patrickdomnick/offline-gaming/main/docs/reports/screenshots/";
+
+    let wiki_src = root.join("docs/wiki");
+    if !wiki_src.is_dir() {
+        return Err(format!(
+            "wiki source directory not found: {}",
+            wiki_src.display()
+        ));
+    }
+
+    let tmp_dir = std::env::temp_dir().join(format!("xtask-wiki-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("failed to create temp dir: {e}"))?;
+    let wiki_dir = tmp_dir.join("wiki");
+
+    eprintln!("==> Cloning wiki repository: {url}");
+    let clone_out = Command::new("git")
+        .args(["clone", "--depth", "1", url])
+        .arg(&wiki_dir)
+        .output()
+        .map_err(|e| format!("failed to run git clone: {e}"))?;
+
+    if !clone_out.status.success() {
+        let stderr = String::from_utf8_lossy(&clone_out.stderr);
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let lower = stderr.to_ascii_lowercase();
+        if lower.contains("not found") || lower.contains("does not appear to be a git repository") {
+            eprintln!("note: The GitHub Wiki repository has not been initialized yet ({url}).");
+            eprintln!();
+            eprintln!("To initialize it once:");
+            eprintln!("  1. Open https://github.com/patrickdomnick/offline-gaming/wiki");
+            eprintln!("  2. Click \"Create the first page\" and save a placeholder page.");
+            eprintln!("  3. Re-run: cargo xtask publish-wiki");
+            return Ok(());
+        }
+        return Err(format!("git clone failed: {stderr}"));
+    }
+
+    eprintln!("==> Syncing docs/wiki/*.md (rewriting relative screenshot paths)");
+    let entries = std::fs::read_dir(&wiki_src).map_err(|e| e.to_string())?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) == Some("md") {
+            let name = path
+                .file_name()
+                .ok_or_else(|| "invalid wiki markdown filename".to_owned())?;
+            let content = std::fs::read_to_string(&path)
+                .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+            let rewritten = content.replace("../reports/screenshots/", RAW_SHOTS_BASE);
+            std::fs::write(wiki_dir.join(name), rewritten)
+                .map_err(|e| format!("failed to write wiki page: {e}"))?;
+        }
+    }
+
+    let mut add = Command::new("git");
+    add.current_dir(&wiki_dir).args(["add", "-A"]);
+    run_cmd(add, "git add -A (wiki)")?;
+
+    let diff_clean = Command::new("git")
+        .current_dir(&wiki_dir)
+        .args(["diff", "--cached", "--quiet"])
+        .status()
+        .map_err(|e| e.to_string())?
+        .success();
+
+    if diff_clean {
+        eprintln!("==> Wiki is already up to date; no changes to push.");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        return Ok(());
+    }
+
+    let mut commit = Command::new("git");
+    commit.current_dir(&wiki_dir).args([
+        "commit",
+        "-m",
+        "docs(wiki): sync pages from repository docs/wiki",
+    ]);
+    run_cmd(commit, "git commit (wiki)")?;
+
+    let mut push = Command::new("git");
+    push.current_dir(&wiki_dir).args(["push", "origin", "HEAD"]);
+    run_cmd(push, "git push (wiki)")?;
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    eprintln!("==> Wiki published successfully.");
     Ok(())
 }

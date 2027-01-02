@@ -17,78 +17,100 @@ Ships with **8 playable card games** (up to **8 seated players** with automatic 
 
 ---
 
-## Game Catalog (8 Built-In Titles)
+## Downloads (Ready-to-Run Executables)
 
-| Game | `GAME_ID` | Players | Highlights |
-| :--- | :--- | :---: | :--- |
-| **CABO (2nd Edition)** | `cabo` | 2–4 | 52-card strict-memory bluffing, Peek/Spy/Swap, Kamikaze, exact `100 → 50` reset |
-| **UNO** | `uno` | 2–8 | 108-card deck, stack `+2`/`+4`, draw-until-playable, 7–0 hand swap, Jump-In, UNO catch penalty |
-| **Flip 7** | `flip7` | 2–8 | 94-card push-your-luck, `+N`/`×2` modifiers, Freeze, Flip Three, Second Chance |
-| **Flip 7: With a Vengeance** | `flip7-vengeance` | 2–8 | 108-card *Voll Fies* edition, Zero Lock, Unlucky 7, Lucky 13, negative scoring, Brutal Mode, sabotage actions |
-| **NOPE!** | `nope` | 2–6 | 104-card (92 basic) reverse-shedding knockout, Reset/Invisible/Nominate actions |
-| **Skyjo** | `skyjo` | 2–8 | 150-card 3×4 grid, column clears, double opener penalty |
-| **Exploding Kittens** | `exploding-kittens` | 2–8 | Auto-scaling Base (56) / Party Pack (6–8p), strict untimed turn-based Pass/Nope prompt, combos, secret Defuse insert |
-| **Wizard** | `wizard` | 3–6 | 60-card base / 67-card AMIGO Anniversary specials (Dragon, Fairy, Bomb, Werewolf, Juggler 7.5, Cloud 9.75, Shapeshifter), hidden bidding, Screw the Dealer |
+Every tagged release (`v*`) publishes self-contained, SHA-256 checksummed binaries with the **Leptos WASM web client already embedded**.
 
-Full rules, deck breakdowns, configurable rule knobs, and built-in presets: **[Game Catalog & Rules](docs/wiki/Game-Catalog-and-Rules.md)**.
+Open the **[Latest Release](https://github.com/patrickdomnick/offline-gaming/releases/latest)** (or **[All Releases](https://github.com/patrickdomnick/offline-gaming/releases)**), expand **Assets**, and pick your platform:
 
----
-
-## Downloads (Latest Release)
-
-Prebuilt, self-contained binaries with the **Leptos WASM web client already embedded** are built automatically via GitHub Actions on every version tag (`v*`):
-
-| Platform | TV Host (Bevy 3D + Server) | Headless Server (CLI / Zero-GPU) | Notes |
+| Platform | 3D TV Host (`Bevy` + Server) | Headless Host (CLI / Zero-GPU) | Launch Command |
 | :--- | :--- | :--- | :--- |
-| **Windows (`x86_64`)** | [`windows-x86_64-tv.zip`](https://github.com/patrickdomnick/offline-gaming/releases/latest) | [`windows-x86_64-headless.zip`](https://github.com/patrickdomnick/offline-gaming/releases/latest) | PBR + Contact Shadows + optional Solari path tracing |
-| **macOS (`arm64` Apple Silicon)** | [`macos-arm64-tv.tar.gz`](https://github.com/patrickdomnick/offline-gaming/releases/latest) | [`macos-arm64-headless.tar.gz`](https://github.com/patrickdomnick/offline-gaming/releases/latest) | Metal renderer + optional Solari path tracing |
-| **Linux (`x86_64`)** | [`linux-x86_64-tv.tar.gz`](https://github.com/patrickdomnick/offline-gaming/releases/latest) | [`linux-x86_64-headless.tar.gz`](https://github.com/patrickdomnick/offline-gaming/releases/latest) | Vulkan (X11/Wayland) + optional Solari path tracing |
+| **Windows (`x86_64`)** | `offline-gaming-<ver>-windows-x86_64-tv.zip` | `offline-gaming-<ver>-windows-x86_64-headless.zip` | Extract zip, run `host-tv.exe` or `host-headless.exe` |
+| **macOS (`arm64` Apple Silicon)** | `offline-gaming-<ver>-macos-arm64-tv.tar.gz` | `offline-gaming-<ver>-macos-arm64-headless.tar.gz` | Extract tar.gz, run `./host-tv` or `./host-headless` |
+| **Linux (`x86_64`)** | `offline-gaming-<ver>-linux-x86_64-tv.tar.gz` | `offline-gaming-<ver>-linux-x86_64-headless.tar.gz` | Extract tar.gz, run `./host-tv` or `./host-headless` |
 
-All releases include a combined [`SHA256SUMS.txt`](https://github.com/patrickdomnick/offline-gaming/releases/latest):
+> **Tip:** Right after a new tag is pushed, GitHub Actions builds all 6 archives (~17 min). While a fresh release is building, grab the previous completed release from [All Releases](https://github.com/patrickdomnick/offline-gaming/releases). On Windows NVIDIA GPUs, set `WGPU_BACKEND=vulkan` and pass `--graphics solari` at startup for experimental Solari path tracing.
+
+Verify downloads with `SHA256SUMS.txt`:
 
 ```bash
 sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
 
-Pass `--packs-dir ./packs` to either `host-tv` or `host-headless` to load custom zero-code Visual Packs from disk (defaults to `<data_dir>/packs`, or your OS config directory).
+Pass `--packs-dir ./packs --watch-packs` to either `host-tv` or `host-headless` to load and live-reload zero-code Visual Packs from disk.
 
 ---
 
-## Screenshots (Captured in Headless Chromium E2E)
+## Game Catalog (8 Dedicated Pages)
 
-| TV Stage Lobby (QR + Rules) | Phone Host Lobby & Custom Presets | Active TV Stage (`/tv`) |
-| :---: | :---: | :---: |
-| ![TV Lobby](docs/reports/screenshots/03-tv-lobby-players.png) | ![Phone Host Lobby](docs/reports/screenshots/02-phone-host-lobby.png) | ![TV Active Game](docs/reports/screenshots/06-tv-active-game.png) |
+Click any game below for its **dedicated page** with full rules, phone + TV screenshots, configurable rule knobs, built-in presets, and modding slots:
 
-| Phone Active Table (Self-Sufficient) | Hold-to-Peek Strict Memory | TV Final Showdown & Podium |
-| :---: | :---: | :---: |
-| ![Phone Active Table](docs/reports/screenshots/05-phone-active-table.png) | ![Hold to Peek](docs/reports/screenshots/04-phone-hold-peek.png) | ![TV Round Podium](docs/reports/screenshots/07-tv-round-podium.png) |
+| Game | `GAME_ID` | Players | Highlights |
+| :--- | :--- | :---: | :--- |
+| **[CABO (2nd Edition)](docs/wiki/Game-CABO.md)** | `cabo` | 2–4 | 52-card strict-memory bluffing, Peek/Spy/Swap, Kamikaze, exact `100 → 50` reset |
+| **[UNO](docs/wiki/Game-UNO.md)** | `uno` | 2–8 | 108-card deck, stack `+2`/`+4`, draw-until-playable, 7–0 hand swap, Jump-In, UNO catch penalty |
+| **[Flip 7](docs/wiki/Game-Flip-7.md)** | `flip7` | 2–8 | 94-card push-your-luck, `+N`/`×2` modifiers, Freeze, Flip Three, Second Chance |
+| **[Flip 7: With a Vengeance](docs/wiki/Game-Flip-7-With-a-Vengeance.md)** | `flip7-vengeance` | 2–8 | 108-card *Voll Fies* edition, Zero Lock, Unlucky 7, Lucky 13, negative scoring, Brutal Mode, sabotage actions |
+| **[NOPE!](docs/wiki/Game-NOPE.md)** | `nope` | 2–6 | 104-card (92 basic) reverse-shedding knockout, Reset/Invisible/Nominate actions |
+| **[Skyjo](docs/wiki/Game-Skyjo.md)** | `skyjo` | 2–8 | 150-card `3×4` grid, column clears, double opener penalty |
+| **[Exploding Kittens](docs/wiki/Game-Exploding-Kittens.md)** | `exploding-kittens` | 2–8 | Auto-scaling Base (56) / Party Pack (6–8p), strict untimed Pass/Nope prompt, combos, secret Defuse insert |
+| **[Wizard](docs/wiki/Game-Wizard.md)** | `wizard` | 3–6 | 60-card base / 67-card AMIGO Anniversary specials (Dragon, Fairy, Bomb, Werewolf, Juggler `7.5`, Cloud `9.75`, Shapeshifter), hidden bidding, Screw the Dealer |
+
+Side-by-side overview: **[Game Catalog & Rules](docs/wiki/Game-Catalog-and-Rules.md)**.
+
+---
+
+## Screenshots (All 8 Games + Visual Packs)
+
+Captured automatically by our Playwright E2E suite (phone controller + `/tv` stage mirror):
+
+### Lobby & Zero-Code Visual Packs
+
+| TV Stage Lobby (QR + Rules) | Phone Host Lobby & Custom Presets | Modded Pack — TV (`/tv`) | Modded Pack — Phone |
+| :---: | :---: | :---: | :---: |
+| ![TV Lobby](docs/reports/screenshots/03-tv-lobby-players.png) | ![Phone Host Lobby](docs/reports/screenshots/02-phone-host-lobby.png) | ![Modded Pack TV](docs/reports/screenshots/10-mod-pack-tv.png) | ![Modded Pack Phone](docs/reports/screenshots/09-mod-pack-phone.png) |
+
+### All 8 Built-In Games
+
+| [CABO](docs/wiki/Game-CABO.md) — TV | [CABO](docs/wiki/Game-CABO.md) — Phone | [CABO](docs/wiki/Game-CABO.md) — Hold-to-Peek | [CABO](docs/wiki/Game-CABO.md) — Podium |
+| :---: | :---: | :---: | :---: |
+| ![CABO TV](docs/reports/screenshots/06-tv-active-game.png) | ![CABO Phone](docs/reports/screenshots/05-phone-active-table.png) | ![CABO Peek](docs/reports/screenshots/04-phone-hold-peek.png) | ![CABO Podium](docs/reports/screenshots/07-tv-round-podium.png) |
+
+| [UNO](docs/wiki/Game-UNO.md) — TV | [UNO](docs/wiki/Game-UNO.md) — Phone | [Flip 7](docs/wiki/Game-Flip-7.md) — TV | [Flip 7](docs/wiki/Game-Flip-7.md) — Phone |
+| :---: | :---: | :---: | :---: |
+| ![UNO TV](docs/reports/screenshots/11-uno-tv.png) | ![UNO Phone](docs/reports/screenshots/11-uno-phone.png) | ![Flip 7 TV](docs/reports/screenshots/12-flip7-tv.png) | ![Flip 7 Phone](docs/reports/screenshots/12-flip7-phone.png) |
+
+| [Flip 7: Vengeance](docs/wiki/Game-Flip-7-With-a-Vengeance.md) — TV | [Flip 7: Vengeance](docs/wiki/Game-Flip-7-With-a-Vengeance.md) — Phone | [NOPE!](docs/wiki/Game-NOPE.md) — TV | [NOPE!](docs/wiki/Game-NOPE.md) — Phone |
+| :---: | :---: | :---: | :---: |
+| ![Flip 7 Vengeance TV](docs/reports/screenshots/13-flip7-vengeance-tv.png) | ![Flip 7 Vengeance Phone](docs/reports/screenshots/13-flip7-vengeance-phone.png) | ![NOPE! TV](docs/reports/screenshots/14-nope-tv.png) | ![NOPE! Phone](docs/reports/screenshots/14-nope-phone.png) |
+
+| [Skyjo](docs/wiki/Game-Skyjo.md) — TV | [Skyjo](docs/wiki/Game-Skyjo.md) — Phone | [Exploding Kittens](docs/wiki/Game-Exploding-Kittens.md) — TV | [Exploding Kittens](docs/wiki/Game-Exploding-Kittens.md) — Phone |
+| :---: | :---: | :---: | :---: |
+| ![Skyjo TV](docs/reports/screenshots/15-skyjo-tv.png) | ![Skyjo Phone](docs/reports/screenshots/15-skyjo-phone.png) | ![Exploding Kittens TV](docs/reports/screenshots/16-ek-tv.png) | ![Exploding Kittens Phone](docs/reports/screenshots/16-ek-phone.png) |
+
+| [Wizard](docs/wiki/Game-Wizard.md) — TV | [Wizard](docs/wiki/Game-Wizard.md) — Phone |
+| :---: | :---: |
+| ![Wizard TV](docs/reports/screenshots/17-wizard-tv.png) | ![Wizard Phone](docs/reports/screenshots/17-wizard-phone.png) |
 
 ---
 
 ## Highlights
 
-- **100% Pure Rust, Single Workspace**: Shared domain types, protocol, rules, and all 8 game modules compile seamlessly to native desktop (`Windows`, `macOS`, `Linux`), headless CLI, and single-threaded browser **WebAssembly** (`client-web`).
+- **100% Pure Rust, Single Workspace**: Shared domain types, protocol, rules, and all 8 game modules compile cleanly to native desktop (`Windows`, `macOS`, `Linux`), headless CLI, and single-threaded browser **WebAssembly** (`client-web`).
 - **Zero-Internet Plain-HTTP LAN Architecture**:
   - Same-origin `http://<lan-ip>:<port>` + `ws://<lan-ip>:<port>/ws` avoids Mixed Content errors, certificate warnings, and Chrome Local Network Access prompts.
   - Zero external CDNs, zero Google Fonts, zero `SharedArrayBuffer`, zero WebGPU dependency — works out of the box on iOS Safari and Android Chrome.
   - Built-in **mDNS** beacon (`http://play.local:<port>` + `_offlinegaming._tcp.local.`) paired with a high-contrast QR code fallback.
-- **Zero-Code Visual Packs & Modding**:
+- **Zero-Code Visual Packs & Live Hot Reload**:
   - Reskin any or all 8 games with custom card artwork (**250** documented `card_key` slots), backdrops, theme palettes, local `.woff2` fonts, sanitized `theme.css`, localized strings, **22** `SfxCue` audio overrides, and bundled read-only presets.
-  - Host-only Lobby `.zip` upload, hot-reload, and delete backed by strict server sandboxing (`25 MiB` zip, `64 MiB` extracted, `512` files, path-traversal/symlink/SVG/CSS/hex guards, `nosniff` + `no-cache`).
+  - Host-only Lobby `.zip` upload, `--watch-packs` disk watcher, `F5` reload hotkey in `host-tv`, monotonic revision cache busting (`?v=<rev>` + `CardMaterialCache`), and strict server sandboxing.
   - See **[Visual Packs & Modding](docs/wiki/Visual-Packs-and-Modding.md)**.
 - **Data-Driven Bevy 3D Table Renderer (`TableSceneSpec`)**:
-  - Every `GameModule` projects a universal `TableSceneSpec` (`Row`, `Grid`, `Fan`, `Stack` layouts, banners, podiums) rendered by Bevy `0.20.1` with graphics tiers (`Low` / `Medium` / `High` PBR + Contact Shadows + **Experimental Bevy Solari Path Tracing** behind `--features solari`) and live Visual Pack texture/felt/spotlight overrides.
+  - Every `GameModule` projects a universal `TableSceneSpec` (`Row`, `Grid`, `Fan`, `Stack` layouts, banners, podiums) rendered by Bevy `0.20.1` with graphics tiers (`Low` / `Medium` / `High` PBR + Contact Shadows + **Experimental Bevy Solari Path Tracing** behind `--features solari` / Vulkan).
 - **Host Controls, AI Bots, Spectators (`MAX_ROOM_SEATS = 8`) & Rule Presets**:
-  - First phone to join becomes Host (with handoff to any player and direct TV PC keyboard/mouse/gamepad controls).
-  - Seamless `localStorage` `session_token` reconnection after refresh or screen lock.
-  - AI bots across all 8 games for solo testing, filling seats, or replacing disconnected players.
-  - Automatic Spectator demotion (bots trimmed first, then non-host humans from the back) when switching to a smaller-cap game, and automatic promotion in join order when switching to a larger-cap game or returning to the lobby.
-  - Schema-driven rule editors with built-in presets per game plus locally persisted custom presets (`presets.json`).
-- **Verified Headless End-to-End & Security Hardened**:
-  - Deterministic unit & fuzz suites across all 8 game crates (zero deadlocks, zero hidden-card leaks, exact card conservation) plus Visual Pack sandboxing tests.
-  - Multi-browser headless Chrome Playwright E2E test suite verifying zero console/external-network errors.
-  - CodeQL (`rust`, `javascript-typescript`, `actions`), `cargo-deny`, `cargo-audit`, Dependabot (7-day cooldown + CI-gated minor/patch auto-merge), SHA-pinned GitHub Actions, Release Please, and cross-platform binary builds.
+  - Auto-host, seat handoff, `localStorage` `session_token` reconnection, AI bots across all 8 games, automatic Spectator demote/promote when switching games, and persisted custom rule presets (`presets.json`).
+- **Cross-Platform DevX & Security Hardened**:
+  - Pure-Rust `cargo xtask` runner (works on Windows PowerShell, macOS, and Linux), `Trunk.toml` live reload, `bacon.toml`, `cargo-nextest` auto-detection, real GPU E2E (`E2E_GPU=1` + `run-tv-gpu-e2e.mjs`), CodeQL, `cargo-deny`, `cargo-audit`, SHA-pinned GitHub Actions, and Release Please.
 
 ---
 
@@ -97,68 +119,55 @@ Pass `--packs-dir ./packs` to either `host-tv` or `host-headless` to load custom
 | Crate / Path | Role |
 | :--- | :--- |
 | [`crates/platform-core`](crates/platform-core) | WASM-safe wire protocol (`ClientMsg` / `ServerMsg`), `TableSceneSpec`, `VisualPack*` structs, `GameModule` trait, `RuleFieldSchema` & `RulePreset`, `MAX_ROOM_SEATS = 8`, avatars, **22** `SfxCue`s |
-| [`crates/game-cabo`](crates/game-cabo) | CABO (2nd Edition) (`cabo`, 2–4p, 52 cards, 15 `card_key`s) |
-| [`crates/game-uno`](crates/game-uno) | UNO (`uno`, 2–8p, 108 cards, 55 `card_key`s) |
-| [`crates/game-flip7`](crates/game-flip7) | Flip 7 (`flip7`, 2–8p, 94 cards, 23 `card_key`s) |
-| [`crates/game-flip7-vengeance`](crates/game-flip7-vengeance) | Flip 7: With a Vengeance (`flip7-vengeance`, 2–8p, 108 cards, 28 `card_key`s) |
-| [`crates/game-nope`](crates/game-nope) | NOPE! (`nope`, 2–6p, 104/92 cards, 37 `card_key`s) |
-| [`crates/game-skyjo`](crates/game-skyjo) | Skyjo (`skyjo`, 2–8p, 150 cards, 16 `card_key`s) |
-| [`crates/game-exploding-kittens`](crates/game-exploding-kittens) | Exploding Kittens (`exploding-kittens`, 2–8p, Base/Party Pack, 14 `card_key`s) |
-| [`crates/game-wizard`](crates/game-wizard) | Wizard (`wizard`, 3–6p, 60/67 cards, 62 `card_key`s) |
-| [`crates/server`](crates/server) | Reusable Axum + Tokio HTTP/WS server, `GameRegistry`, sandboxed `PackStore` (`/api/packs/*`, `/packs/*`), mDNS, SVG/terminal QR, `PresetStore`, bot loop, `rust-embed` web assets, sync `ThreadedServer` wrapper |
-| [`crates/host-headless`](crates/host-headless) | Minimal zero-GPU CLI host (`--data-dir`, `--packs-dir`, `--web-dir`, terminal QR + `READY` line) |
-| [`crates/client-web`](crates/client-web) | 100% Rust **Leptos 0.8 CSR** single-threaded WASM client (`/` Phone Controller + `/tv` Stage Mirror + Host Visual Pack Manager + 22 Web Audio SFX cues) |
-| [`crates/host-tv`](crates/host-tv) | **Bevy 0.20.1** 3D PlayLink TV Host (`--packs-dir`, data-driven `TableSceneSpec` renderer, PBR + Contact Shadows, optional `--features solari` path tracing, live QR texture, `--headless` ECS mode) |
+| [`crates/game-*`](crates/) | All 8 deterministic game modules (`cabo`, `uno`, `flip7`, `flip7-vengeance`, `nope`, `skyjo`, `exploding-kittens`, `wizard`) with `default = ["engine"]` so `client-web` only compiles view/action/rule types |
+| [`crates/server`](crates/server) | Reusable Axum + Tokio HTTP/WS server, `GameRegistry`, sandboxed `PackStore` (`/api/packs/*`, `/packs/*`), `--watch-packs`, mDNS, SVG/terminal QR, `PresetStore`, bot loop, `rust-embed` web assets, `ThreadedServer` wrapper |
+| [`crates/host-headless`](crates/host-headless) | Minimal zero-GPU CLI host (`--data-dir`, `--packs-dir`, `--watch-packs`, `--web-dir`, terminal QR + `READY` line) |
+| [`crates/client-web`](crates/client-web) | 100% Rust **Leptos 0.8 CSR** single-threaded WASM client (`/` Phone Controller + `/tv` Mirror + Visual Pack Manager + 22 Web Audio SFX cues + `Trunk.toml` live reload) |
+| [`crates/host-tv`](crates/host-tv) | **Bevy 0.20.1** 3D PlayLink TV Host (`--packs-dir`, `--watch-packs`, `F5` reload, opt-in `dev` `bevy/dynamic_linking`, `desktop-audio`, `gamepad`, `--features solari`, `--screenshot-out` / `--exit-after-frames`) |
+| [`crates/xtask`](crates/xtask) | Pure-Rust cross-platform task runner (`setup`, `build-web`, `dev`, `verify-fast`, `verify-full`, `e2e`, `publish-wiki`) |
 
-See [`docs/REPO_MAP.md`](docs/REPO_MAP.md), [`docs/adr/`](docs/adr/), and the [Wiki](https://github.com/patrickdomnick/offline-gaming/wiki) (`docs/wiki/` mirror) for deep architectural notes.
+See [`docs/REPO_MAP.md`](docs/REPO_MAP.md), [`docs/adr/`](docs/adr/), and [`docs/wiki/`](docs/wiki/Home.md) for deep architectural notes.
 
 ---
 
-## Quickstart
+## Quickstart (Cross-Platform via `cargo xtask`)
 
-### Run from Source (Fast Developer Loop)
-
-The workspace `default-members` exclude `host-tv` and `client-web` so everyday logic/server iteration runs quickly:
+Works identically on **Windows PowerShell**, **macOS**, and **Linux** (GNU `make` targets are also supported on macOS/Linux):
 
 ```bash
-# 1. One-time setup (wasm32 target, prebuilt wasm-bindgen-cli, cargo-deny, playwright-core)
-make setup
+# 1. One-time setup (wasm32 target, prebuilt wasm-bindgen-cli 0.2.132, playwright-core)
+cargo xtask setup
 
-# 2. Fast verification (6 contract checks + fmt + clippy + core/8 games/server tests)
-make verify-fast
+# 2. Fast verification (6 contracts + Dependabot self-test + fmt + clippy + tests; auto-uses cargo-nextest)
+cargo xtask verify-fast
 
-# 3. Build embedded Leptos WASM bundle & run headless host (with optional Visual Packs dir)
-make build-web
-make run-headless
-# or: cargo run --release -p host-headless -- --packs-dir ./packs
+# 3. Live dev loop (auto-launches Trunk live reload on :8081 if installed)
+cargo xtask dev --watch-packs
+cargo xtask dev --tv --watch-packs     # Fast incremental 3D TV host (dynamic linking)
 
-# 4. Run the Bevy 3D TV host (add --features solari for experimental path tracing)
-make run-tv
-# make run-tv-solari
+# 4. Full verification + real GPU E2E (browser + native Bevy 3D host-tv)
+cargo xtask verify-full --gpu --tv-gpu
 ```
 
-### Full End-to-End Verification (Zero GPU Required)
-
-```bash
-make verify-full
-```
-
-Runs `verify-fast`, builds the WASM bundle, executes headless Bevy ECS tests & `--features solari` check, runs multi-browser headless Chrome E2E (`tests/e2e/run-e2e.mjs`), refreshes screenshots in `docs/reports/screenshots/`, and runs `cargo-deny`.
-
-Latest verification report: [`docs/reports/milestone-2-verification.md`](docs/reports/milestone-2-verification.md).
+Optional local dev tools (auto-detected by `cargo xtask`): **`trunk`**, **`bacon`** (`bacon.toml`), and **`cargo-nextest`**. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for setup details.
 
 ---
 
-## Documentation & Community
+## Documentation & Wiki
 
-- **Wiki**: [Home](docs/wiki/Home.md) · [Getting Started](docs/wiki/Getting-Started.md) · [Game Catalog & Rules](docs/wiki/Game-Catalog-and-Rules.md) · [CABO Rules & Presets](docs/wiki/CABO-Rules-and-Presets.md) · [Visual Packs & Modding](docs/wiki/Visual-Packs-and-Modding.md) · [Architecture & Adding Games](docs/wiki/Architecture-and-Adding-Games.md) · [Graphics & Raytracing](docs/wiki/Graphics-and-Raytracing.md) · [Testing & CI](docs/wiki/Testing-and-CI.md)
-- **Contributing**: [`CONTRIBUTING.md`](CONTRIBUTING.md)
-- **Security Policy**: [`SECURITY.md`](SECURITY.md)
-- **Changelog**: [`CHANGELOG.md`](CHANGELOG.md)
+All documentation lives in **`docs/wiki/`** and mirrors to the [GitHub Wiki](https://github.com/patrickdomnick/offline-gaming/wiki):
 
-## Roadmap
+- **Platform:** [Home](docs/wiki/Home.md) · [Getting Started](docs/wiki/Getting-Started.md) · [Game Catalog & Rules](docs/wiki/Game-Catalog-and-Rules.md) · [Visual Packs & Modding](docs/wiki/Visual-Packs-and-Modding.md) · [Graphics & Raytracing](docs/wiki/Graphics-and-Raytracing.md) · [Architecture & Adding Games](docs/wiki/Architecture-and-Adding-Games.md) · [Testing & CI](docs/wiki/Testing-and-CI.md)
+- **Games:** [CABO](docs/wiki/Game-CABO.md) · [UNO](docs/wiki/Game-UNO.md) · [Flip 7](docs/wiki/Game-Flip-7.md) · [Flip 7: With a Vengeance](docs/wiki/Game-Flip-7-With-a-Vengeance.md) · [NOPE!](docs/wiki/Game-NOPE.md) · [Skyjo](docs/wiki/Game-Skyjo.md) · [Exploding Kittens](docs/wiki/Game-Exploding-Kittens.md) · [Wizard](docs/wiki/Game-Wizard.md)
+- **Project:** [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`SECURITY.md`](SECURITY.md) · [`CHANGELOG.md`](CHANGELOG.md)
 
-- **Next**: **Android Host App** (embedding `crates/server` with `LocalOnlyHotspot` 2-QR Wi-Fi onboarding) and **iOS Host App** (existing Wi-Fi / travel router hosting), plus optional tiny native mDNS auto-discovery companion app and community Visual Pack showcase.
+To publish `docs/wiki/` to GitHub Wiki once you initialize the first page on GitHub:
+
+```bash
+cargo xtask publish-wiki
+```
+
+*(Also runs automatically via `.github/workflows/publish-wiki.yml` on pushes touching `docs/wiki/**`.)*
 
 ## License
 

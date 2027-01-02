@@ -631,7 +631,8 @@ async function playUno(session, screenshotDir, metrics) {
   while (Date.now() < deadline && turns < 3) {
     if (!shotTaken && (await tvPage.locator('[data-testid="tv-uno-stage"] .playing-card').count()) >= 2) {
       await tvPage.screenshot({ path: path.join(screenshotDir, '11-uno-tv.png') });
-      metrics.screenshots.push('11-uno-tv.png');
+      await alicePage.screenshot({ path: path.join(screenshotDir, '11-uno-phone.png') });
+      metrics.screenshots.push('11-uno-tv.png', '11-uno-phone.png');
       shotTaken = true;
     }
 
@@ -709,7 +710,8 @@ async function playFlip7(session, screenshotDir, metrics) {
       (await alicePage.locator('[data-testid="game-stage-flip7"] .playing-card').count()) >= 1
     ) {
       await alicePage.screenshot({ path: path.join(screenshotDir, '12-flip7-phone.png') });
-      metrics.screenshots.push('12-flip7-phone.png');
+      await tvPage.screenshot({ path: path.join(screenshotDir, '12-flip7-tv.png') });
+      metrics.screenshots.push('12-flip7-phone.png', '12-flip7-tv.png');
       shotTaken = true;
     }
 
@@ -746,7 +748,8 @@ async function playFlip7(session, screenshotDir, metrics) {
 
   if (!shotTaken) {
     await alicePage.screenshot({ path: path.join(screenshotDir, '12-flip7-phone.png') });
-    metrics.screenshots.push('12-flip7-phone.png');
+    await tvPage.screenshot({ path: path.join(screenshotDir, '12-flip7-tv.png') });
+    metrics.screenshots.push('12-flip7-phone.png', '12-flip7-tv.png');
   }
   assert(turns >= 2, `Flip 7: expected at least 2 human turns, got ${turns}`);
   metrics.turnsPlayed += turns;
@@ -775,7 +778,8 @@ async function playFlip7Vengeance(session, screenshotDir, metrics) {
       (await alicePage.locator('[data-testid="game-stage-flip7-vengeance"] .playing-card').count()) >= 1
     ) {
       await alicePage.screenshot({ path: path.join(screenshotDir, '13-flip7-vengeance-phone.png') });
-      metrics.screenshots.push('13-flip7-vengeance-phone.png');
+      await tvPage.screenshot({ path: path.join(screenshotDir, '13-flip7-vengeance-tv.png') });
+      metrics.screenshots.push('13-flip7-vengeance-phone.png', '13-flip7-vengeance-tv.png');
       shotTaken = true;
     }
 
@@ -834,7 +838,8 @@ async function playFlip7Vengeance(session, screenshotDir, metrics) {
 
   if (!shotTaken) {
     await alicePage.screenshot({ path: path.join(screenshotDir, '13-flip7-vengeance-phone.png') });
-    metrics.screenshots.push('13-flip7-vengeance-phone.png');
+    await tvPage.screenshot({ path: path.join(screenshotDir, '13-flip7-vengeance-tv.png') });
+    metrics.screenshots.push('13-flip7-vengeance-phone.png', '13-flip7-vengeance-tv.png');
   }
   assert(turns >= 2, `Flip 7 Vengeance: expected at least 2 human turns, got ${turns}`);
   metrics.turnsPlayed += turns;
@@ -854,7 +859,8 @@ async function playNope(session, screenshotDir, metrics) {
   );
 
   await alicePage.screenshot({ path: path.join(screenshotDir, '14-nope-phone.png') });
-  metrics.screenshots.push('14-nope-phone.png');
+  await tvPage.screenshot({ path: path.join(screenshotDir, '14-nope-tv.png') });
+  metrics.screenshots.push('14-nope-phone.png', '14-nope-tv.png');
 
   let turns = 0;
   const deadline = Date.now() + 25000;
@@ -917,7 +923,8 @@ async function playSkyjo(session, screenshotDir, metrics) {
 
     if (!shotTaken && (await alicePage.locator('[data-testid="skyjo-own-grid"] .card-face').count()) >= 2) {
       await alicePage.screenshot({ path: path.join(screenshotDir, '15-skyjo-phone.png') });
-      metrics.screenshots.push('15-skyjo-phone.png');
+      await tvPage.screenshot({ path: path.join(screenshotDir, '15-skyjo-tv.png') });
+      metrics.screenshots.push('15-skyjo-phone.png', '15-skyjo-tv.png');
       shotTaken = true;
     }
 
@@ -978,7 +985,8 @@ async function playExplodingKittens(session, screenshotDir, metrics) {
   );
 
   await alicePage.screenshot({ path: path.join(screenshotDir, '16-ek-phone.png') });
-  metrics.screenshots.push('16-ek-phone.png');
+  await tvPage.screenshot({ path: path.join(screenshotDir, '16-ek-tv.png') });
+  metrics.screenshots.push('16-ek-phone.png', '16-ek-tv.png');
 
   let actions = 0;
   let triedSingleAction = false;
@@ -1097,7 +1105,8 @@ async function playWizard(session, screenshotDir, metrics) {
       (await tvPage.locator('[data-testid="tv-wizard-stage"] .playing-card').count()) >= 1
     ) {
       await tvPage.screenshot({ path: path.join(screenshotDir, '17-wizard-tv.png') });
-      metrics.screenshots.push('17-wizard-tv.png');
+      await alicePage.screenshot({ path: path.join(screenshotDir, '17-wizard-phone.png') });
+      metrics.screenshots.push('17-wizard-tv.png', '17-wizard-phone.png');
       shotTaken = true;
     }
 

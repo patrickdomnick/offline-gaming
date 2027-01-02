@@ -32,8 +32,8 @@ flowchart TD
 2. **Data-driven 3D TV stage (`TableSceneSpec`)**: Every `GameModule` projects a universal `TableSceneSpec` (`SeatCardLayout::{Row, Grid, Fan, Stack}`, `SceneCard`, `SceneSeat`, `SceneStanding`, deck/discard counts, alert banners, and podium flags). Bevy `host-tv` renders all 8 games — plus custom Visual Pack card textures and felt/spotlight tints — with zero game-specific 3D code per title.
 3. **Zero-leak projections**: Every `GameModule` computes `project_for_player(state, viewer)` and `project_for_tv(state)` separately, ensuring face-down values, opponent hands, deck order, and Defuse insertion positions never leave the server.
 4. **Zero-code modding (`PackStore`)**: Sandboxed `.zip` uploads and disk-backed `packs/<id>/` directories serve custom card art, audio cues, backdrops, fonts, CSS, theme palettes, localized strings, and validated read-only presets without recompiling Rust. See [Visual Packs & Modding](Visual-Packs-and-Modding.md).
-5. **Zero external assets**: `client-web` compiles to a single-threaded WASM bundle embedded right inside the binary via `rust-embed`.
-6. **Fast default workspace**: `Cargo.toml` `default-members` excludes `client-web` and `host-tv`, keeping routine `cargo test` fast across `platform-core`, all 8 game crates, `server`, and `host-headless`.
+5. **Zero external assets**: `client-web` compiles to a single-threaded WASM bundle embedded right inside the binary via `rust-embed` (and depends on `game-*` crates with `default-features = false` so engine/bot edits don't invalidate WASM builds).
+6. **Fast default workspace**: `Cargo.toml` `default-members` excludes `client-web`, `host-tv`, and `xtask`, keeping routine `cargo xtask verify-fast` fast across `platform-core`, all 8 game crates, `server`, and `host-headless`.
 
 ## Step-by-Step: Adding a New Game
 
@@ -64,7 +64,7 @@ flowchart TD
 6. **Verify & Document**:
    - Deterministic unit tests covering edge rules and scoring.
    - Seeded fuzz test playing hundreds of full matches asserting invariants and zero hidden-state leakage.
-   - Update `docs/wiki/Game-Catalog-and-Rules.md`, `docs/wiki/Visual-Packs-and-Modding.md` (`card_key` table), and the `game-catalog-and-mod-docs` check in `scripts/check-contracts.mjs`.
+   - Update `docs/wiki/Game-Catalog-and-Rules.md`, add a dedicated `docs/wiki/Game-<Name>.md` page (and link it in `docs/wiki/_Sidebar.md`), update `docs/wiki/Visual-Packs-and-Modding.md` (`card_key` table), and add the game to `game-catalog-and-mod-docs` in `scripts/check-contracts.mjs`.
    - Playwright E2E scenario in `tests/e2e/` driving real phone contexts.
 
 ## Future Native Mobile Hosts
