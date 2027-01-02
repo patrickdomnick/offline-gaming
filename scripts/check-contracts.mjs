@@ -282,11 +282,82 @@ function checkWikiSidebarLinks() {
   }
 }
 
+function checkGameCatalogAndModDocs() {
+  const name = "game-catalog-and-mod-docs";
+  const expectedGames = [
+    { crate: "game-cabo", id: "cabo" },
+    { crate: "game-uno", id: "uno" },
+    { crate: "game-flip7", id: "flip7" },
+    { crate: "game-flip7-vengeance", id: "flip7-vengeance" },
+    { crate: "game-nope", id: "nope" },
+    { crate: "game-skyjo", id: "skyjo" },
+    { crate: "game-exploding-kittens", id: "exploding-kittens" },
+    { crate: "game-wizard", id: "wizard" },
+  ];
+
+  const cargoPath = path.join(root, "Cargo.toml");
+  const modDocPath = path.join(root, "docs/wiki/Visual-Packs-and-Modding.md");
+  const problems = [];
+
+  if (!fs.existsSync(cargoPath)) {
+    recordFail(name, "missing root Cargo.toml");
+    return;
+  }
+
+  const cargoToml = fs.readFileSync(cargoPath, "utf8");
+  const workspaceSection = cargoToml.match(/\[workspace\]([\s\S]*?)(?=\n\[|$)/);
+  const membersMatch = workspaceSection?.[1].match(/^\s*members\s*=\s*\[([\s\S]*?)\]/m);
+  if (!membersMatch) {
+    recordFail(name, "could not parse [workspace].members in Cargo.toml");
+    return;
+  }
+
+  const memberSet = new Set(
+    [...membersMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1])
+  );
+
+  for (const game of expectedGames) {
+    const memberPath = `crates/${game.crate}`;
+    if (!memberSet.has(memberPath)) {
+      problems.push(`missing '${memberPath}' in Cargo.toml [workspace].members`);
+    }
+    const crateTomlPath = path.join(root, memberPath, "Cargo.toml");
+    if (!fs.existsSync(crateTomlPath)) {
+      problems.push(`missing ${memberPath}/Cargo.toml`);
+    }
+  }
+
+  if (!fs.existsSync(modDocPath)) {
+    problems.push("missing docs/wiki/Visual-Packs-and-Modding.md");
+  } else {
+    const modDoc = fs.readFileSync(modDocPath, "utf8");
+    for (const game of expectedGames) {
+      const escaped = game.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const idRe = new RegExp(`(?:^|[^a-z0-9-])${escaped}(?:$|[^a-z0-9-])`);
+      if (!idRe.test(modDoc)) {
+        problems.push(
+          `docs/wiki/Visual-Packs-and-Modding.md missing game id '${game.id}'`
+        );
+      }
+    }
+  }
+
+  if (problems.length > 0) {
+    recordFail(name, problems.join("; "));
+  } else {
+    recordPass(
+      name,
+      `${expectedGames.length} game crates registered and documented in Visual-Packs-and-Modding.md`
+    );
+  }
+}
+
 checkNoExternalUrls();
 checkNoForbiddenWebApis();
 checkWorkflowShaPinning();
 checkReleasePleaseSync();
 checkWikiSidebarLinks();
+checkGameCatalogAndModDocs();
 
 const elapsedMs = (performance.now() - started).toFixed(1);
 console.log(`Contract checks (${elapsedMs} ms):`);

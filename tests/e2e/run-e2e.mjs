@@ -6,6 +6,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { chromium } from 'playwright-core';
 import { runCaboE2E } from './cabo-e2e.spec.mjs';
+import { runAllGamesAndModsE2E } from './all-games-and-mods-e2e.spec.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const BIN_CANDIDATES = [
@@ -33,18 +34,23 @@ async function findExisting(candidates, label) {
   throw new Error(`Could not find ${label}. Tried: ${candidates.join(', ')}`);
 }
 
-async function main() {
-  const binPath = await findExisting(BIN_CANDIDATES, 'host-headless binary');
-  const chromePath = await findExisting(CHROME_CANDIDATES, 'Chrome/Chromium binary');
-  const tmpDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'offline-gaming-e2e-'));
-  const screenshotDir = path.join(ROOT, 'docs', 'reports', 'screenshots');
-  const resultsDir = path.join(ROOT, 'test-results');
-  await fs.mkdir(resultsDir, { recursive: true });
-
-  console.log(`==> Spawning ${binPath} (data_dir=${tmpDataDir})`);
+async function spawnServerInstance(binPath, { dataDir = null, botDelayMs = 40 } = {}) {
+  const ownsDataDir = !dataDir;
+  const resolvedDataDir = dataDir ?? (await fs.mkdtemp(path.join(os.tmpdir(), 'offline-gaming-e2e-')));
+  console.log(`==> Spawning ${binPath} (data_dir=${resolvedDataDir}, bot_delay_ms=${botDelayMs})`);
   const serverProc = spawn(
     binPath,
-    ['--bind', '127.0.0.1', '--port', '0', '--no-mdns', '--bot-delay-ms', '40', '--data-dir', tmpDataDir],
+    [
+      '--bind',
+      '127.0.0.1',
+      '--port',
+      '0',
+      '--no-mdns',
+      '--bot-delay-ms',
+      String(botDelayMs),
+      '--data-dir',
+      resolvedDataDir,
+    ],
     { stdio: ['ignore', 'pipe', 'pipe'] }
   );
 
@@ -53,8 +59,11 @@ async function main() {
     stderrBuf += chunk.toString();
   });
 
-  const readyUrl = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`Timed out waiting for READY line. stderr:\n${stderrBuf}`)), 15000);
+  const baseUrl = await new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`Timed out waiting for READY line. stderr:\n${stderrBuf}`)),
+      15000
+    );
     const rl = readline.createInterface({ input: serverProc.stdout });
     rl.on('line', (line) => {
       console.log(`    [server] ${line}`);
@@ -70,6 +79,33 @@ async function main() {
     });
   });
 
+  let stopped = false;
+  const stop = async ({ cleanup = ownsDataDir } = {}) => {
+    if (!stopped) {
+      stopped = true;
+      if (serverProc.exitCode === null) {
+        serverProc.kill('SIGTERM');
+        await new Promise((r) => serverProc.once('exit', r));
+      }
+    }
+    if (cleanup) {
+      await fs.rm(resolvedDataDir, { recursive: true, force: true });
+    }
+  };
+
+  return { baseUrl, dataDir: resolvedDataDir, stop };
+}
+
+async function main() {
+  const startedAt = new Date().toISOString();
+  const binPath = await findExisting(BIN_CANDIDATES, 'host-headless binary');
+  const chromePath = await findExisting(CHROME_CANDIDATES, 'Chrome/Chromium binary');
+  const screenshotDir = path.join(ROOT, 'docs', 'reports', 'screenshots');
+  const resultsDir = path.join(ROOT, 'test-results');
+  await fs.mkdir(resultsDir, { recursive: true });
+
+  const spawnServer = (opts) => spawnServerInstance(binPath, opts);
+
   console.log(`==> Launching headless Chrome: ${chromePath}`);
   const browser = await chromium.launch({
     executablePath: chromePath,
@@ -78,16 +114,38 @@ async function main() {
   });
 
   try {
-    const metrics = await runCaboE2E({ browser, baseUrl: readyUrl, screenshotDir });
+    // 1. Existing CABO E2E suite (untouched spec, clean server instance)
+    const caboSrv = await spawnServer({ botDelayMs: 40 });
+    let caboMetrics;
+    try {
+      caboMetrics = await runCaboE2E({ browser, baseUrl: caboSrv.baseUrl, screenshotDir });
+    } finally {
+      await caboSrv.stop({ cleanup: true });
+    }
+
+    // 2. Visual Pack mods + all 7 expansion games E2E suite
+    const allMetrics = await runAllGamesAndModsE2E({ browser, spawnServer, screenshotDir });
+
+    const summary = {
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      passed: Boolean(caboMetrics.passed && allMetrics.passed),
+      checks: [...caboMetrics.checks, ...allMetrics.checks],
+      screenshots: [...caboMetrics.screenshots, ...allMetrics.screenshots],
+      gamesTested: ['cabo', ...allMetrics.gamesTested],
+      turnsPlayed: caboMetrics.turnsPlayed + allMetrics.turnsPlayed,
+      cabo: caboMetrics,
+      allGamesAndMods: allMetrics,
+    };
+
     const summaryPath = path.join(resultsDir, 'e2e-summary.json');
-    await fs.writeFile(summaryPath, JSON.stringify(metrics, null, 2));
-    console.log(`==> E2E PASSED! ${metrics.checks.length} checks, ${metrics.screenshots.length} screenshots, ${metrics.turnsPlayed} human turns played.`);
+    await fs.writeFile(summaryPath, JSON.stringify(summary, null, 2));
+    console.log(
+      `==> E2E PASSED! ${summary.checks.length} checks, ${summary.screenshots.length} screenshots, ${summary.gamesTested.length} games (${summary.gamesTested.join(', ')}), ${summary.turnsPlayed} human turns/actions played.`
+    );
     console.log(`    Summary written to ${summaryPath}`);
   } finally {
     await browser.close();
-    serverProc.kill('SIGTERM');
-    await new Promise((r) => serverProc.once('exit', r));
-    await fs.rm(tmpDataDir, { recursive: true, force: true });
   }
 }
 

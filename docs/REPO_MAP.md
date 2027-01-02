@@ -6,14 +6,21 @@ Quick crate-by-crate and directory ownership map for **offline-gaming**.
 
 | Crate | Package Name | Default Member | Purpose |
 | ----- | ------------ | -------------- | ------- |
-| `crates/platform-core` | `platform-core` | Yes | Zero-IO shared domain contracts: `GameModule` trait, `GameEvent` / `PrivateRevealEvent`, `PlayerId` / `SessionToken` / `RoomCode`, PlayLink `AVATAR_CATALOG`, `ClientMsg` / `ServerMsg` / `TvSnapshot` / `HostCommand`, and schema-driven `RuleFieldSchema` / `RulePreset` validation. |
-| `crates/game-cabo` | `game-cabo` | Yes | Official 2nd Edition CABO implementation of `GameModule`: deck composition, turn phases, Peek/Spy/Swap abilities, Kamikaze, exact `100 → 50` reset, strict memory projection (`project_for_player` / `project_for_tv`), configurable rule schema, built-in presets, bots, and deterministic fuzz tests. |
-| `crates/server` | `offline-gaming-server` | Yes | Reusable in-process & standalone Axum HTTP + WebSocket room server: embeds `web-dist/` via `rust-embed`, generates offline SVG QR codes, advertises mDNS (`.local` + `_offlinegaming._tcp.local.`), manages lobby/seats/reconnection/custom presets, drives bot turns, and delivers `TvSnapshot` updates to desktop hosts. |
-| `crates/host-headless` | `host-headless` | Yes | Lightweight CLI host running `offline-gaming-server` without a GPU or window. Used for fast dev loops, Linux/Raspberry Pi party boxes, and headless Chromium E2E testing. |
-| `crates/client-web` | `client-web` | No (WASM) | Single-threaded Leptos (`0.8.24`, CSR) WASM phone controller + optional `/tv` browser mirror. Synthesizes Web Audio cues, uses zero external CDNs/URLs, no `SharedArrayBuffer`, no `navigator.gpu`, and no `serviceWorker`. |
-| `crates/host-tv` | `host-tv` | No (Bevy) | Desktop 3D living-room TV host built with Bevy (`0.20.1`). Hosts `offline-gaming-server` in-process, renders the PlayLink-style 3D table stage (Low/Medium/High PBR + optional experimental `solari` raytracing), and supports optional `desktop-audio` and `gamepad` features. |
+| `crates/platform-core` | `platform-core` | Yes | Zero-IO shared domain contracts: `GameModule` trait, `TableSceneSpec` (`SeatCardLayout`, `SceneCard`, `SceneSeat`, `SceneStanding`), `VisualPackSummary` / `VisualPackTheme` / `VisualPackStrings` / `CardKeySpec`, `GameEvent` / `PrivateRevealEvent`, `PlayerId` / `SessionToken` / `RoomCode`, `MAX_ROOM_SEATS = 8`, PlayLink `AVATAR_CATALOG`, `ClientMsg` / `ServerMsg` / `TvSnapshot` / `HostCommand`, 22 `SfxCue`s, and schema-driven `RuleFieldSchema` / `RulePreset` validation. |
+| `crates/game-cabo` | `game-cabo` | Yes | CABO (Official 2nd Edition), `cabo`, 2–4p, 52 cards, 15 `card_key`s, strict memory peeks, Kamikaze, exact `100 → 50` reset, 4 presets, bot, and fuzz tests. |
+| `crates/game-uno` | `game-uno` | Yes | UNO, `uno`, 2–8p, 108 cards, 55 `card_key`s, stacking `+2`/`+4`, draw-until-playable, 7–0 swaps, Jump-In, UNO catch penalty, 3 presets, bot, and fuzz tests. |
+| `crates/game-flip7` | `game-flip7` | Yes | Flip 7, `flip7`, 2–8p, 94 cards, 23 `card_key`s, push-your-luck modifiers & Freeze / Flip Three / Second Chance actions, 4 presets, bot, and fuzz tests. |
+| `crates/game-flip7-vengeance` | `game-flip7-vengeance` | Yes | Flip 7: With a Vengeance (*Voll Fies*), `flip7-vengeance`, 2–8p, 108 cards, 28 `card_key`s, Zero Lock, Unlucky 7, Lucky 13, negative modifiers, Brutal Mode, sabotage actions, 4 presets, bot, and fuzz tests. |
+| `crates/game-nope` | `game-nope` | Yes | NOPE!, `nope`, 2–6p, 104 cards (92 basic), 37 `card_key`s, reverse-shedding knockout, Reset/Invisible/Nominate actions, 3 presets, bot, and fuzz tests. |
+| `crates/game-skyjo` | `game-skyjo` | Yes | Skyjo, `skyjo`, 2–8p, 150 cards, 16 `card_key`s, 3×4 grid, column clears, double opener penalty, 4 presets, bot, and fuzz tests. |
+| `crates/game-exploding-kittens` | `game-exploding-kittens` | Yes | Exploding Kittens, `exploding-kittens`, 2–8p, 56-card Base / Party Pack (6–8p auto-scaling), 14 `card_key`s, strict untimed turn-based Pass/Nope prompt, combos, secret Defuse insert, 3 presets, bot, and fuzz tests. |
+| `crates/game-wizard` | `game-wizard` | Yes | Wizard, `wizard`, 3–6p, 60-card base / 67-card AMIGO Anniversary deck (Dragon, Fairy, Bomb, Werewolf, Juggler 7.5, Cloud 9.75, Shapeshifter), 62 `card_key`s, hidden bidding, Screw the Dealer, 4 presets, bot, and fuzz tests. |
+| `crates/server` | `offline-gaming-server` | Yes | Reusable in-process & standalone Axum HTTP + WebSocket room server: `GameRegistry` (all 8 games), sandboxed `PackStore` (`packs.rs` — `.zip` import, SVG/CSS/hex validation, `/api/packs/*` & `/packs/*`), `PresetStore`, embeds `web-dist/` via `rust-embed`, offline SVG QR codes, mDNS (`play.local` + `_offlinegaming._tcp.local.`), spectator auto-demote/promote, bot loop, and `TvSnapshot` updates. |
+| `crates/host-headless` | `host-headless` | Yes | Lightweight CLI host (`--data-dir`, `--packs-dir`, `--web-dir`) running `offline-gaming-server` without a GPU or window. Used for fast dev loops, Linux/Raspberry Pi party boxes, and headless Chromium E2E testing. |
+| `crates/client-web` | `client-web` | No (WASM) | Single-threaded Leptos (`0.8.24`, CSR) WASM phone controller + `/tv` browser mirror. Renders all 8 games, Host-only Visual Pack manager, reactive pack theming/strings/SFX (`22` Web Audio cues), zero external CDNs/URLs, no `SharedArrayBuffer`, no `navigator.gpu`, and no `serviceWorker`. |
+| `crates/host-tv` | `host-tv` | No (Bevy) | Desktop 3D living-room TV host built with Bevy (`0.20.1`). Hosts `offline-gaming-server` in-process (`--packs-dir`), renders every game via the data-driven `TableSceneSpec` 3D renderer (Low/Medium/High PBR + optional experimental `solari` raytracing + Visual Pack textures/tints), and supports optional `desktop-audio` and `gamepad` features. |
 
-> **Why `default-members` skips `client-web` and `host-tv`:** Running `cargo test` and `cargo clippy` stays sub-second to a few seconds during daily development without compiling Bevy or `wasm32-unknown-unknown`.
+> **Why `default-members` skips `client-web` and `host-tv`:** Running `cargo test` and `cargo clippy` stays fast during daily development across `platform-core`, all 8 game crates, `server`, and `host-headless` without compiling Bevy or `wasm32-unknown-unknown`.
 
 ## Key Top-Level Paths
 
@@ -23,7 +30,7 @@ Quick crate-by-crate and directory ownership map for **offline-gaming**.
 | `.github/ISSUE_TEMPLATE/` | Structured bug/feature forms and `config.yml`. |
 | `scripts/setup-tools.sh` | Installs `wasm32-unknown-unknown`, prebuilt `wasm-bindgen-cli` (`0.2.132`), `cargo-deny` (`0.22.3`), and `playwright-core`. |
 | `scripts/build-web.sh` | Builds `crates/client-web` in `wasm-release` profile and outputs to `crates/server/web-dist/`. |
-| `scripts/check-contracts.mjs` | <100 ms guard for offline URLs, forbidden browser APIs, workflow SHA pinning, Release Please version sync, and wiki sidebar links. |
+| `scripts/check-contracts.mjs` | <100 ms guard (6 checks): offline URLs, forbidden browser APIs, workflow SHA pinning, Release Please version sync, wiki sidebar links, and `game-catalog-and-mod-docs`. |
 | `scripts/check-conventional-commit.mjs` | PR title validator for Conventional Commits. |
 | `scripts/classify-dependabot-pr.mjs` | Classifies Dependabot PRs to auto-merge minor/patch/security and hold major or pinned `wasm-bindgen` bumps. |
 | `scripts/publish-wiki.sh` | Syncs `docs/wiki/*.md` to the GitHub Wiki repository. |

@@ -789,3 +789,684 @@ async fn drain_for(ws: &mut WsConn, duration: Duration) -> Vec<ServerMsg> {
     }
     msgs
 }
+
+struct RawHttpResp {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl RawHttpResp {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+async fn http_request_raw(
+    port: u16,
+    method: &str,
+    path: &str,
+    extra_headers: &[(&str, &str)],
+    body: Option<&[u8]>,
+) -> RawHttpResp {
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("tcp connect");
+    let mut head =
+        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+    for (k, v) in extra_headers {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if let Some(payload) = body {
+        head.push_str(&format!("Content-Length: {}\r\n", payload.len()));
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes()).await.expect("write head");
+    if let Some(payload) = body {
+        stream.write_all(payload).await.expect("write body");
+    }
+
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).await.expect("read resp");
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("valid HTTP response delimiter");
+    let head_str = String::from_utf8_lossy(&raw[..split]);
+    let body_bytes = raw[split + 4..].to_vec();
+    let mut lines = head_str.lines();
+    let status_line = lines.next().expect("status line");
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .expect("status code")
+        .parse()
+        .expect("numeric status");
+    let headers = lines
+        .filter_map(|line| {
+            line.split_once(':')
+                .map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned()))
+        })
+        .collect();
+    RawHttpResp {
+        status,
+        headers,
+        body: body_bytes,
+    }
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xffff_ffff;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            if crc & 1 != 0 {
+                crc = (crc >> 1) ^ 0xedb8_8320;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    !crc
+}
+
+/// Builds a header-consistent uncompressed (STORE) `.zip` archive accepted by `zip v9`.
+fn build_store_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+
+    for &(name, data) in entries {
+        let name_bytes = name.as_bytes();
+        let crc = crc32(data);
+        let size = data.len() as u32;
+        let local_offset = out.len() as u32;
+
+        // Local file header (30 bytes + filename)
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0u16.to_le_bytes()); // general purpose flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // compression method (STORE)
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        out.extend_from_slice(&0x5421u16.to_le_bytes()); // mod date
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes()); // compressed size
+        out.extend_from_slice(&size.to_le_bytes()); // uncompressed size
+        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra length
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(data);
+
+        // Central directory file header (46 bytes + filename)
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        central.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        central.extend_from_slice(&0u16.to_le_bytes()); // general purpose flags
+        central.extend_from_slice(&0u16.to_le_bytes()); // compression method (STORE)
+        central.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        central.extend_from_slice(&0x5421u16.to_le_bytes()); // mod date
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes()); // extra length
+        central.extend_from_slice(&0u16.to_le_bytes()); // comment length
+        central.extend_from_slice(&0u16.to_le_bytes()); // disk number start
+        central.extend_from_slice(&0u16.to_le_bytes()); // internal file attrs
+        central.extend_from_slice(&0u32.to_le_bytes()); // external file attrs
+        central.extend_from_slice(&local_offset.to_le_bytes());
+        central.extend_from_slice(name_bytes);
+    }
+
+    let cd_offset = out.len() as u32;
+    let cd_size = central.len() as u32;
+    let count = entries.len() as u16;
+    out.extend_from_slice(&central);
+
+    // End of central directory record (22 bytes)
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // disk number
+    out.extend_from_slice(&0u16.to_le_bytes()); // start disk
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // comment length
+    out
+}
+
+/// Valid 1x1 opaque magenta RGB PNG bytes.
+const TINY_PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+    0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
+    0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+    0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+#[tokio::test]
+async fn visual_pack_upload_assets_presets_reload_delete_and_security_guards() {
+    let data = TempDir::new("offline-gaming-packs");
+    let server = start_server(ServerConfig {
+        bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        port: 0,
+        room_code: Some("PACK".into()),
+        data_dir: Some(data.path.clone()),
+        packs_dir: None,
+        web_dir: None,
+        enable_mdns: false,
+        mdns_hostname: "play".into(),
+        bot_delay_ms: 10,
+    })
+    .await
+    .expect("start server");
+    let port = server.bound_addr.port();
+
+    // Connect Alice (Host) and Bob (non-Host)
+    let mut alice = ws_connect(port).await;
+    ws_send(
+        &mut alice,
+        &ClientMsg::Join {
+            name: "Alice".into(),
+            avatar: AvatarId(0),
+            session_token: None,
+            as_tv: false,
+        },
+    )
+    .await;
+    let (wa, _) = ws_recv_until(&mut alice, Duration::from_secs(2), |m| {
+        matches!(m, ServerMsg::Welcome { .. })
+    })
+    .await;
+    let alice_token = match wa {
+        ServerMsg::Welcome {
+            session_token: Some(tok),
+            ..
+        } => tok,
+        other => panic!("unexpected alice welcome: {other:?}"),
+    };
+
+    let mut bob = ws_connect(port).await;
+    ws_send(
+        &mut bob,
+        &ClientMsg::Join {
+            name: "Bob".into(),
+            avatar: AvatarId(1),
+            session_token: None,
+            as_tv: false,
+        },
+    )
+    .await;
+    let (wb, _) = ws_recv_until(&mut bob, Duration::from_secs(2), |m| {
+        matches!(m, ServerMsg::Welcome { .. })
+    })
+    .await;
+    let bob_token = match wb {
+        ServerMsg::Welcome {
+            session_token: Some(tok),
+            ..
+        } => tok,
+        other => panic!("unexpected bob welcome: {other:?}"),
+    };
+
+    // Valid visual pack with PNG card art, safe SVG, safe CSS, theme, strings, and bundled preset.
+    let manifest = serde_json::json!({
+        "id": "cyber-test",
+        "name": "Cyber Test",
+        "author": "QA",
+        "version": "1.2.3",
+        "description": "Integration test visual pack",
+        "game_id": null,
+    })
+    .to_string();
+    let theme = serde_json::json!({
+        "accent_primary": "#ff00aa",
+        "table_felt": "#0b2239",
+        "card_radius_px": 14,
+    })
+    .to_string();
+    let strings = serde_json::json!({
+        "game_title": "Cyber Arena",
+        "tagline": "Neon offline pack",
+    })
+    .to_string();
+    let preset = serde_json::json!({
+        "id": "blitz",
+        "game_id": "cabo",
+        "name": "Cyber Blitz",
+        "description": "Bundled 1-round pack preset",
+        "built_in": false,
+        "values": fixed_one_round_rules(),
+    })
+    .to_string();
+    let safe_svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle cx="4" cy="4" r="3" fill="#ff00aa"/></svg>"##;
+    let safe_css = b":root { --accent-color: #ff00aa; }";
+
+    let valid_zip = build_store_zip(&[
+        ("pack.json", manifest.as_bytes()),
+        ("cards/back.png", TINY_PNG),
+        ("cards/badge.svg", safe_svg),
+        ("theme.json", theme.as_bytes()),
+        ("strings.json", strings.as_bytes()),
+        ("theme.css", safe_css),
+        ("presets/blitz.json", preset.as_bytes()),
+    ]);
+
+    // 1. Missing and non-host X-Session-Token must return 403 on all mutating pack endpoints.
+    for (method, path, body) in [
+        ("POST", "/api/packs/import", Some(valid_zip.as_slice())),
+        ("POST", "/api/packs/reload", None),
+        ("DELETE", "/api/packs/cyber-test", None),
+    ] {
+        let missing = http_request_raw(port, method, path, &[], body).await;
+        assert_eq!(
+            missing.status, 403,
+            "missing token for {method} {path} should return 403"
+        );
+        let non_host = http_request_raw(
+            port,
+            method,
+            path,
+            &[("X-Session-Token", bob_token.as_str())],
+            body,
+        )
+        .await;
+        assert_eq!(
+            non_host.status, 403,
+            "non-host token for {method} {path} should return 403"
+        );
+    }
+
+    // 2. Host uploads valid pack zip -> 201 Created, listed in GET /api/packs, preset exposed.
+    let import_resp = http_request_raw(
+        port,
+        "POST",
+        "/api/packs/import",
+        &[
+            ("X-Session-Token", alice_token.as_str()),
+            ("Content-Type", "application/zip"),
+        ],
+        Some(&valid_zip),
+    )
+    .await;
+    assert_eq!(
+        import_resp.status,
+        201,
+        "import body={}",
+        String::from_utf8_lossy(&import_resp.body)
+    );
+    let summary: serde_json::Value =
+        serde_json::from_slice(&import_resp.body).expect("pack summary json");
+    assert_eq!(summary["id"], "cyber-test");
+    assert_eq!(summary["cards"]["back"], "/packs/cyber-test/cards/back.png");
+    assert!(
+        summary["preset_ids"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("pack-cyber-test-blitz"))
+    );
+
+    ws_recv_until(&mut alice, Duration::from_secs(2), |m| {
+        matches!(
+            m,
+            ServerMsg::RoomUpdated { visual_packs, .. }
+                if visual_packs.iter().any(|p| p.id == "cyber-test")
+        )
+    })
+    .await;
+
+    let list_resp = http_request_raw(port, "GET", "/api/packs", &[], None).await;
+    assert_eq!(list_resp.status, 200);
+    let listed: serde_json::Value =
+        serde_json::from_slice(&list_resp.body).expect("packs list json");
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "cyber-test")
+    );
+
+    // 3. Asset serving returns exact PNG bytes with nosniff + no-cache headers.
+    let asset_resp =
+        http_request_raw(port, "GET", "/packs/cyber-test/cards/back.png", &[], None).await;
+    assert_eq!(asset_resp.status, 200);
+    assert_eq!(asset_resp.header("content-type"), Some("image/png"));
+    assert_eq!(asset_resp.header("x-content-type-options"), Some("nosniff"));
+    assert_eq!(asset_resp.header("cache-control"), Some("no-cache"));
+    assert_eq!(asset_resp.body, TINY_PNG);
+
+    // 4. Pack-bundled preset appears in GET /api/presets.
+    let presets_resp = http_request_raw(port, "GET", "/api/presets", &[], None).await;
+    assert_eq!(presets_resp.status, 200);
+    let presets: Vec<RulePreset> =
+        serde_json::from_slice(&presets_resp.body).expect("presets json");
+    assert!(
+        presets
+            .iter()
+            .any(|p| p.id == "pack-cyber-test-blitz" && p.name == "Cyber Blitz" && p.built_in),
+        "expected pack-bundled preset in {presets:?}"
+    );
+
+    // 5. Reload packs with Host token returns 200 OK.
+    let reload_resp = http_request_raw(
+        port,
+        "POST",
+        "/api/packs/reload",
+        &[("X-Session-Token", alice_token.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(reload_resp.status, 200);
+    let reloaded: serde_json::Value =
+        serde_json::from_slice(&reload_resp.body).expect("reloaded packs json");
+    assert!(
+        reloaded
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "cyber-test")
+    );
+
+    // 6. Malicious / invalid pack archives must return 400 Bad Request.
+    let bad_manifest = serde_json::json!({
+        "id": "evil-test",
+        "name": "Evil Test",
+    })
+    .to_string();
+    type ZipCase<'a> = (&'a str, &'a [(&'a str, &'a [u8])]);
+    let malicious_cases: &[ZipCase<'_>] = &[
+        (
+            "path traversal",
+            &[
+                ("pack.json", bad_manifest.as_bytes()),
+                ("../evil.png", TINY_PNG),
+            ],
+        ),
+        (
+            "svg script tag",
+            &[
+                ("pack.json", bad_manifest.as_bytes()),
+                (
+                    "cards/xss.svg",
+                    br#"<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>"#,
+                ),
+            ],
+        ),
+        (
+            "svg onload handler",
+            &[
+                ("pack.json", bad_manifest.as_bytes()),
+                (
+                    "cards/onload.svg",
+                    br#"<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>"#,
+                ),
+            ],
+        ),
+        (
+            "css external https url",
+            &[
+                ("pack.json", bad_manifest.as_bytes()),
+                (
+                    "theme.css",
+                    b"body { background: url(https://evil.example/bg.png); }",
+                ),
+            ],
+        ),
+        (
+            "css @import",
+            &[
+                ("pack.json", bad_manifest.as_bytes()),
+                ("theme.css", b"@import \"remote.css\";"),
+            ],
+        ),
+    ];
+    for (label, entries) in malicious_cases {
+        let zip_bytes = build_store_zip(entries);
+        let resp = http_request_raw(
+            port,
+            "POST",
+            "/api/packs/import",
+            &[
+                ("X-Session-Token", alice_token.as_str()),
+                ("Content-Type", "application/zip"),
+            ],
+            Some(&zip_bytes),
+        )
+        .await;
+        assert_eq!(
+            resp.status,
+            400,
+            "case '{label}' should return 400, got {} body={}",
+            resp.status,
+            String::from_utf8_lossy(&resp.body)
+        );
+    }
+
+    // 7. Host deletes pack -> 204 No Content and disappears from API & asset routes & presets.
+    let del_resp = http_request_raw(
+        port,
+        "DELETE",
+        "/api/packs/cyber-test",
+        &[("X-Session-Token", alice_token.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(del_resp.status, 204);
+
+    let list_after = http_request_raw(port, "GET", "/api/packs", &[], None).await;
+    let listed_after: serde_json::Value =
+        serde_json::from_slice(&list_after.body).expect("packs list after delete");
+    assert!(
+        !listed_after
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "cyber-test")
+    );
+    let gone_asset =
+        http_request_raw(port, "GET", "/packs/cyber-test/cards/back.png", &[], None).await;
+    assert_eq!(gone_asset.status, 404);
+    let presets_after_resp = http_request_raw(port, "GET", "/api/presets", &[], None).await;
+    let presets_after: Vec<RulePreset> =
+        serde_json::from_slice(&presets_after_resp.body).expect("presets after delete");
+    assert!(
+        !presets_after
+            .iter()
+            .any(|p| p.id == "pack-cyber-test-blitz")
+    );
+
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn room_capacity_spectator_demotion_and_promotion() {
+    let data = TempDir::new("offline-gaming-cap");
+    let server = start_server(ServerConfig {
+        bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        port: 0,
+        room_code: Some("CAPS".into()),
+        data_dir: Some(data.path.clone()),
+        packs_dir: None,
+        web_dir: None,
+        enable_mdns: false,
+        mdns_hostname: "play".into(),
+        bot_delay_ms: 10,
+    })
+    .await
+    .expect("start server");
+    let port = server.bound_addr.port();
+
+    // Verify all 8 games are registered in /api/health.
+    let health = http_request(port, "GET", "/api/health", None).await;
+    assert_eq!(health.status, 200);
+    let health_json: serde_json::Value = serde_json::from_str(&health.body).expect("health json");
+    let games = health_json["games"].as_array().expect("games array");
+    for expected in [
+        "cabo",
+        "uno",
+        "flip7",
+        "flip7-vengeance",
+        "nope",
+        "skyjo",
+        "exploding-kittens",
+        "wizard",
+    ] {
+        assert!(
+            games.contains(&serde_json::json!(expected)),
+            "missing game '{expected}' in {games:?}"
+        );
+    }
+
+    // Join 5 humans while selecting UNO (max 8 seats).
+    let mut clients = Vec::new();
+    let mut player_ids = Vec::new();
+    for (idx, name) in ["Alice", "Bob", "Cara", "Dan", "Eve"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut ws = ws_connect(port).await;
+        ws_send(
+            &mut ws,
+            &ClientMsg::Join {
+                name: name.into(),
+                avatar: AvatarId(idx as u8),
+                session_token: None,
+                as_tv: false,
+            },
+        )
+        .await;
+        let (welcome, _) = ws_recv_until(&mut ws, Duration::from_secs(2), |m| {
+            matches!(m, ServerMsg::Welcome { .. })
+        })
+        .await;
+        let pid = match welcome {
+            ServerMsg::Welcome {
+                player_id: Some(id),
+                ..
+            } => id,
+            other => panic!("unexpected welcome for {name}: {other:?}"),
+        };
+        if idx == 0 {
+            // Host switches to UNO (max 8 players) before adding bots so seat 5+ work.
+            ws_send(
+                &mut ws,
+                &ClientMsg::SelectGame {
+                    game_id: "uno".into(),
+                },
+            )
+            .await;
+            ws_recv_until(&mut ws, Duration::from_secs(2), |m| {
+                matches!(
+                    m,
+                    ServerMsg::RoomUpdated { room, .. } if room.selected_game_id == "uno"
+                )
+            })
+            .await;
+        }
+        player_ids.push(pid);
+        clients.push(ws);
+    }
+
+    let alice_id = player_ids[0].clone();
+    let eve_id = player_ids[4].clone();
+
+    // Add 3 bots -> 5 humans + 3 bots = 8 active seats in UNO.
+    for bot_name in ["BotA", "BotB", "BotC"] {
+        ws_send(
+            &mut clients[0],
+            &ClientMsg::AddBot {
+                name: Some(bot_name.into()),
+            },
+        )
+        .await;
+    }
+    ws_recv_until(&mut clients[0], Duration::from_secs(2), |m| {
+        matches!(
+            m,
+            ServerMsg::RoomUpdated { room, .. }
+                if room.players.len() == 8 && room.spectators.is_empty()
+        )
+    })
+    .await;
+
+    // 9th seat (4th bot) must be rejected while room is full at 8 players.
+    ws_send(
+        &mut clients[0],
+        &ClientMsg::AddBot {
+            name: Some("BotOverflow".into()),
+        },
+    )
+    .await;
+    ws_recv_until(
+        &mut clients[0],
+        Duration::from_secs(2),
+        |m| matches!(m, ServerMsg::Error { message } if message.contains("full")),
+    )
+    .await;
+
+    // Switch game to CABO (max 4 players): all 3 bots trimmed first, then excess non-host human (Eve) demoted to Spectator.
+    ws_send(
+        &mut clients[0],
+        &ClientMsg::SelectGame {
+            game_id: "cabo".into(),
+        },
+    )
+    .await;
+    let (cabo_msg, _) = ws_recv_until(&mut clients[0], Duration::from_secs(2), |m| {
+        matches!(
+            m,
+            ServerMsg::RoomUpdated { room, .. } if room.selected_game_id == "cabo"
+        )
+    })
+    .await;
+    if let ServerMsg::RoomUpdated { room, .. } = cabo_msg {
+        assert_eq!(room.players.len(), 4);
+        assert!(
+            room.players.iter().all(|p| !p.is_bot),
+            "expected all excess bots trimmed before demoting humans: {:?}",
+            room.players
+        );
+        assert!(
+            room.players.iter().any(|p| p.id == alice_id && p.is_host),
+            "expected Host Alice kept active"
+        );
+        assert_eq!(room.spectators.len(), 1);
+        assert_eq!(room.spectators[0].id, eve_id);
+        assert_eq!(room.spectators[0].role, PlayerRole::Spectator);
+    } else {
+        unreachable!();
+    }
+
+    // Switch back to UNO (max 8) in Lobby -> waiting Spectator (Eve) promoted back into an active seat!
+    ws_send(
+        &mut clients[0],
+        &ClientMsg::SelectGame {
+            game_id: "uno".into(),
+        },
+    )
+    .await;
+    let (uno_back, _) = ws_recv_until(&mut clients[4], Duration::from_secs(2), |m| {
+        matches!(
+            m,
+            ServerMsg::RoomUpdated { room, .. }
+                if room.selected_game_id == "uno"
+                    && room.players.len() == 5
+                    && room.spectators.is_empty()
+        )
+    })
+    .await;
+    if let ServerMsg::RoomUpdated { room, .. } = uno_back {
+        assert!(
+            room.players
+                .iter()
+                .any(|p| p.id == eve_id && p.role == PlayerRole::Player)
+        );
+    } else {
+        unreachable!();
+    }
+
+    server.shutdown().await;
+}

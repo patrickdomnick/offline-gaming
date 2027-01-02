@@ -106,7 +106,7 @@ pub fn ModCard(
                 );
                 let corner_style = format!("color: {accent};");
                 let rank_style = format!("color: color-mix(in srgb, {accent} 65%, #161133);");
-                let is_long = display_label.chars().count() > 5;
+                let is_long = display_label.chars().count() > 3;
                 let rank_cls = if is_long { "card-rank mod-rank-word" } else { "card-rank" };
                 view! {
                     <div class=cls style=style>

@@ -17,12 +17,13 @@ make verify-full
 
 Individual targets:
 
-- `make contracts` — Runs `node scripts/check-contracts.mjs` (<100 ms):
-  - Zero external URLs/CDNs in `crates/client-web` and `crates/server/web-dist/index.html`
-  - No `navigator.gpu`, `SharedArrayBuffer`, or `serviceWorker` in `crates/client-web`
-  - Every `uses:` in `.github/workflows/*.yml` pinned to a 40-char commit SHA
-  - `release-please-config.json` & `.release-please-manifest.json` valid and synced to `Cargo.toml`
-  - Every page linked in `docs/wiki/_Sidebar.md` exists
+- `make contracts` — Runs `node scripts/check-contracts.mjs` (<100 ms, **6 checks**):
+  1. `offline-urls` — Zero external URLs/CDNs in `crates/client-web` and `crates/server/web-dist/index.html`
+  2. `client-web-apis` — No `navigator.gpu`, `SharedArrayBuffer`, or `serviceWorker` in `crates/client-web`
+  3. `workflow-sha-pinning` — Every `uses:` in `.github/workflows/*.yml` pinned to a 40-char commit SHA
+  4. `release-please-sync` — `release-please-config.json` & `.release-please-manifest.json` valid and synced to `Cargo.toml`
+  5. `wiki-sidebar-links` — Every page linked in `docs/wiki/_Sidebar.md` exists
+  6. `game-catalog-and-mod-docs` — All 8 game crates (`game-cabo`, `game-uno`, `game-flip7`, `game-flip7-vengeance`, `game-nope`, `game-skyjo`, `game-exploding-kittens`, `game-wizard`) appear in root `Cargo.toml` workspace `members` and exist under `crates/<crate>/Cargo.toml`, and `docs/wiki/Visual-Packs-and-Modding.md` exists and documents all 8 game IDs
 - `make e2e` — Builds the real `wasm-release` Leptos bundle and release `host-headless`, then runs `node tests/e2e/run-e2e.mjs` reusing system Chrome.
 - `make audit` — Runs `cargo deny check` (advisories, licenses, bans, sources) and `cargo audit` (if installed locally).
 
@@ -32,7 +33,7 @@ All workflows live in `.github/workflows/`, enforce least-privilege `permissions
 
 | Workflow | Purpose |
 | -------- | ------- |
-| `ci.yml` (`CI (Pull Request Gate)`) | 4 parallel jobs: `contracts-and-lint` (PR Conventional Commit check, contracts, Dependabot classifier self-test, `rustfmt`, workspace `clippy`), `core-and-server-tests` (default members + 500-game fuzz), `wasm-and-e2e` (WASM + headless Chrome E2E + screenshot artifacts), and `host-tv-desktop-check` (headless Bevy ECS tests + `desktop-audio,gamepad,solari` check). |
+| `ci.yml` (`CI (Pull Request Gate)`) | 4 parallel jobs: `contracts-and-lint` (PR Conventional Commit check, contracts, Dependabot classifier self-test, `rustfmt`, workspace `clippy`), `core-and-server-tests` (default members: `platform-core`, all 8 game crates + fuzz suites, `server` incl. pack sandboxing tests, `host-headless`), `wasm-and-e2e` (WASM + headless Chrome E2E + screenshot artifacts), and `host-tv-desktop-check` (headless Bevy ECS tests + `desktop-audio,gamepad,solari` check). |
 | `codeql.yml` | Weekly + push/PR static analysis across `rust`, `javascript-typescript`, and `actions`. |
 | `security.yml` | `embarkstudios/cargo-deny-action` (advisories, permissive licenses, bans, sources) and `rustsec/audit-check` (RustSec). |
 | `dependabot-auto-merge.yml` | Runs after `CI (Pull Request Gate)` completes cleanly; uses `scripts/classify-dependabot-pr.mjs` to auto-approve & squash-merge non-major minor/patch/security updates while holding major bumps and pinned `wasm-bindgen` bumps. |

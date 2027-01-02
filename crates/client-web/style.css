@@ -427,13 +427,14 @@ button:disabled {
 }
 
 .turn-pill {
-  padding: 6px 10px;
+  padding: 5px 9px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.1);
   border: 1.5px solid rgba(255, 255, 255, 0.22);
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   font-weight: 900;
   white-space: nowrap;
+  flex-shrink: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 155px;
@@ -1475,20 +1476,24 @@ button:disabled {
 }
 .score-rank {
   width: 28px;
+  flex-shrink: 0;
   font-weight: 900;
   color: var(--gold);
 }
 .score-name {
   flex: 1;
+  min-width: 0;
   font-weight: 800;
   display: flex;
   align-items: center;
   gap: 6px;
 }
 .score-val {
-  font-size: 1.15rem;
+  font-size: 1.08rem;
   font-weight: 900;
   color: var(--cyan);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .summary-card {
@@ -1921,12 +1926,13 @@ button:disabled {
 
 .mini-game-title {
   font-weight: 900;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   color: var(--gold);
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 110px;
+  max-width: 112px;
 }
 
 /* ModCard */
@@ -1983,11 +1989,13 @@ button:disabled {
 }
 
 .mod-rank-word {
-  font-size: 0.72rem !important;
+  font-size: 0.57rem !important;
   text-align: center;
-  padding: 0 4px;
-  word-break: break-word;
-  line-height: 1.05;
+  padding: 0 3px;
+  word-break: normal;
+  overflow-wrap: normal;
+  hyphens: none;
+  line-height: 1.08;
 }
 
 .mod-sub-pill {
@@ -2250,6 +2258,9 @@ button:disabled {
   border-radius: 11px;
   border: 2px solid transparent;
   background: transparent;
+}
+.skyjo-slot-btn:disabled {
+  opacity: 1;
 }
 
 .skyjo-slot-btn.selectable {
