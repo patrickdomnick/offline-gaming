@@ -38,6 +38,8 @@ pub struct ServerConfig {
     pub enable_mdns: bool,
     pub mdns_hostname: String,
     pub bot_delay_ms: u64,
+    /// When true, polls `packs_dir` once per second and hot-reloads modified Visual Packs.
+    pub watch_packs: bool,
 }
 
 impl Default for ServerConfig {
@@ -52,6 +54,7 @@ impl Default for ServerConfig {
             enable_mdns: true,
             mdns_hostname: "play".to_owned(),
             bot_delay_ms: 700,
+            watch_packs: false,
         }
     }
 }
@@ -90,17 +93,21 @@ pub struct ServerHandle {
     server_task: JoinHandle<()>,
     bot_task: JoinHandle<()>,
     host_cmd_task: JoinHandle<()>,
+    pack_watch_task: Option<JoinHandle<()>>,
     mdns_handle: Option<MdnsHandle>,
 }
 
 impl ServerHandle {
-    /// Gracefully stops the HTTP listener, bot loop, host command loop, and mDNS beacon.
+    /// Gracefully stops the HTTP listener, bot loop, host command loop, pack watcher, and mDNS beacon.
     pub async fn shutdown(self) {
         let _ = self.shutdown_tx.send(true);
         drop(self.host_cmd_tx);
         let _ = self.server_task.await;
         let _ = self.bot_task.await;
         let _ = self.host_cmd_task.await;
+        if let Some(pack_watch_task) = self.pack_watch_task {
+            let _ = pack_watch_task.await;
+        }
         if let Some(mdns_handle) = self.mdns_handle {
             mdns_handle.shutdown();
         }
@@ -225,7 +232,7 @@ pub async fn start_server(config: ServerConfig) -> Result<ServerHandle, ServerEr
     let registry = GameRegistry::default_catalog();
     let catalog = registry.descriptors();
     let packs_dir = resolve_packs_dir(&config);
-    let packs = PackStore::load(packs_dir, &catalog);
+    let packs = PackStore::load(packs_dir.clone(), &catalog);
     let presets = PresetStore::load(config.data_dir);
 
     let (room, tv_rx, sfx_rx) = RoomController::new(RoomInit {
@@ -263,6 +270,42 @@ pub async fn start_server(config: ServerConfig) -> Result<ServerHandle, ServerEr
         bot_room.run_bot_loop(bot_shutdown).await;
     });
 
+    let pack_watch_task = if config.watch_packs {
+        packs_dir.map(|watch_dir| {
+            let watch_room = room.clone();
+            let mut watch_shutdown = shutdown_tx.subscribe();
+            tracing::info!(dir = %watch_dir.display(), "Watching visual packs directory for live reloads");
+            tokio::spawn(async move {
+                let mut last_fp = packs::compute_dir_fingerprint(&watch_dir);
+                loop {
+                    tokio::select! {
+                        _ = watch_shutdown.changed() => {
+                            if *watch_shutdown.borrow() {
+                                break;
+                            }
+                        }
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(1000)) => {
+                            let next_fp = packs::compute_dir_fingerprint(&watch_dir);
+                            if next_fp != last_fp {
+                                last_fp = next_fp;
+                                match watch_room.reload_visual_packs_http() {
+                                    Ok(_) => {
+                                        tracing::info!("Detected visual pack change on disk; reloaded packs");
+                                    }
+                                    Err(err) => {
+                                        tracing::warn!(error = %err, "Failed to reload visual packs after disk change");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+        })
+    } else {
+        None
+    };
+
     let cmd_room = room;
     let mut cmd_shutdown = shutdown_tx.subscribe();
     let host_cmd_task = tokio::spawn(async move {
@@ -297,6 +340,7 @@ pub async fn start_server(config: ServerConfig) -> Result<ServerHandle, ServerEr
         server_task,
         bot_task,
         host_cmd_task,
+        pack_watch_task,
         mdns_handle,
     })
 }

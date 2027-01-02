@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Releases and changelog entries are automated with [Release Please](https://github.com/googleapis/release-please-action).
 
+## [0.3.0](https://github.com/patrickdomnick/offline-gaming/compare/v0.2.0...v0.3.0) (2027-01-02)
+
+
+### Features
+
+* **devx:** add cross-platform pure-Rust `crates/xtask` runner (`setup`, `build-web`, `verify-fast`, `verify-full`, `e2e`, `dev`) and `.cargo/config.toml` `xtask` alias
+* **devx:** add `crates/client-web/Trunk.toml` + `index.trunk.html` (with `/api`, `/packs`, `/ws` proxies) and root `bacon.toml` for live dev reload and backend auto-restart
+* **packs:** add monotonic `VisualPackSummary.revision`, `--watch-packs` live disk watcher on `host-headless` and `host-tv`, `F5` reload shortcut in `host-tv`, and automatic cache busting (`?v=<rev>` + `CardMaterialCache` invalidation)
+* **e2e:** add Windows `.exe`/Chrome/Edge detection, `E2E_GPU=1` hardware GPU mode, and `E2E_SCREENSHOT_DIR` to `tests/e2e/run-e2e.mjs`
+* **e2e:** add `tests/e2e/run-tv-gpu-e2e.mjs` plus `READY` handshake, `ShutdownSignal`, `--screenshot-out`, and `--exit-after-frames` hooks in `host-tv`
+* **build:** add cross-platform Windows/macOS support to `scripts/setup-tools.sh` and `--dev` support to `scripts/build-web.sh`
+
+### Bug Fixes
+
+* **host-tv:** fix frame-1 Bevy ECS `error[B0001]` panic on every windowed launch by splitting `sync_tv_ui` into 6 disjoint systems and fixing `animate_studio_entities` query filters; add regression unit test validating all `run_windowed` `Update` systems
+* **host-tv:** defer Solari RT fallback warning until after `GpuProbePlugin::finish` and prevent `F2` from cycling into `SolariPathTracing` when `SolariPlugins` was not installed at startup
+* **server:** return `no-store` for unhashed non-HTML assets in debug and `--web-dir` mode while preserving `no-cache` for HTML and production cache headers for embedded release builds
+* **ci:** fix Windows `import.meta.url` path comparison bug in `scripts/classify-dependabot-pr.mjs --self-test`
+* **release:** sync `Cargo.lock` workspace crate versions with `Cargo.toml`
+
+### Performance
+
+* **build:** optimize dev profile debuginfo (`debug = "line-tables-only"`, `debug = 0` for dependencies), add fast `[profile.wasm-dev]` profile, and trim `tokio` workspace features
+* **host-tv:** add opt-in `dev = ["bevy/dynamic_linking"]` feature for fast incremental 3D TV builds
+* **client-web:** feature-gate `bot`/`engine`/`rand`/`rand_chacha` behind `default = ["engine"]` across all 8 game crates so `client-web` compiles pure view/action/rule types (`default-features = false`)
+
 ## [0.2.0](https://github.com/patrickdomnick/offline-gaming/compare/v0.1.0...v0.2.0) (2027-01-02)
 
 

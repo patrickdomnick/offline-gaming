@@ -1,4 +1,5 @@
 use clap::Parser;
+use host_tv::WindowedSmokeConfig;
 use host_tv::graphics::GraphicsPreference;
 use offline_gaming_server::{ServerConfig, spawn_server_thread};
 use std::net::IpAddr;
@@ -51,6 +52,18 @@ struct Cli {
     /// Run without a window or GPU using Bevy MinimalPlugins.
     #[arg(long)]
     headless: bool,
+
+    /// Watch `packs_dir` for changes and hot-reload Visual Packs automatically.
+    #[arg(long)]
+    watch_packs: bool,
+
+    /// Optional PNG path to capture a rendered GPU frame from the primary window.
+    #[arg(long)]
+    screenshot_out: Option<PathBuf>,
+
+    /// Optional frame limit for automated windowed GPU smoke tests.
+    #[arg(long)]
+    exit_after_frames: Option<u32>,
 }
 
 fn main() -> ExitCode {
@@ -72,6 +85,7 @@ fn main() -> ExitCode {
         enable_mdns: !cli.no_mdns,
         mdns_hostname: cli.mdns_hostname,
         bot_delay_ms: cli.bot_delay_ms,
+        watch_packs: cli.watch_packs,
     };
 
     let server = match spawn_server_thread(config) {
@@ -85,7 +99,14 @@ fn main() -> ExitCode {
     if cli.headless {
         host_tv::run_headless(server, cli.graphics);
     } else {
-        host_tv::run_windowed(server, cli.graphics);
+        host_tv::run_windowed(
+            server,
+            cli.graphics,
+            WindowedSmokeConfig {
+                screenshot_out: cli.screenshot_out,
+                exit_after_frames: cli.exit_after_frames,
+            },
+        );
     }
 
     ExitCode::SUCCESS

@@ -100,6 +100,9 @@ pub struct VisualPackSummary {
     /// IDs of bundled read-only rule presets loaded from `presets/*.json`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preset_ids: Vec<String>,
+    /// Monotonic host revision bumped whenever packs are reloaded, imported, or deleted.
+    #[serde(default)]
+    pub revision: u64,
 }
 
 fn default_pack_version() -> String {

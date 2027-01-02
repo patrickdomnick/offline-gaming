@@ -11,6 +11,7 @@ All Visual Packs are validated and served strictly from the local host machine â
 Packs live in `packs/<pack-id>/` inside the host's configured packs directory:
 
 - Pass `--packs-dir <path>` to either `host-tv` or `host-headless`.
+- Pass `--watch-packs` to automatically poll the packs directory and hot-reload changes on disk (or press **`F5`** in `host-tv`). Pack revisions bump monotonically so both browser clients (`?v=<rev>`) and Bevy 3D `CardMaterialCache` invalidate in-place edits immediately.
 - If `--packs-dir` is omitted and `--data-dir <path>` is set, the host defaults to `<data_dir>/packs`.
 - If both flags are omitted, the host resolves the OS config directory (`offline-gaming/packs`).
 

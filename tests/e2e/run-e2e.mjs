@@ -9,10 +9,11 @@ import { runCaboE2E } from './cabo-e2e.spec.mjs';
 import { runAllGamesAndModsE2E } from './all-games-and-mods-e2e.spec.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
+const EXE = process.platform === 'win32' ? '.exe' : '';
 const BIN_CANDIDATES = [
   process.env.HOST_HEADLESS_BIN,
-  path.join(ROOT, 'target', 'release', 'host-headless'),
-  path.join(ROOT, 'target', 'debug', 'host-headless'),
+  path.join(ROOT, 'target', 'release', `host-headless${EXE}`),
+  path.join(ROOT, 'target', 'debug', `host-headless${EXE}`),
 ].filter(Boolean);
 
 const CHROME_CANDIDATES = [
@@ -20,7 +21,17 @@ const CHROME_CANDIDATES = [
   '/usr/bin/google-chrome',
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  process.env.LOCALAPPDATA
+    ? path.join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe')
+    : null,
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
 ].filter(Boolean);
+
+const USE_GPU = process.env.E2E_GPU === '1' || process.env.E2E_GPU === 'true';
 
 async function findExisting(candidates, label) {
   for (const p of candidates) {
@@ -34,9 +45,35 @@ async function findExisting(candidates, label) {
   throw new Error(`Could not find ${label}. Tried: ${candidates.join(', ')}`);
 }
 
+async function probeChromeGpu(browser) {
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  try {
+    return await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+      if (!gl) return { ok: false, reason: 'no WebGL context' };
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const vendor = ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
+      const renderer = ext
+        ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)
+        : gl.getParameter(gl.RENDERER);
+      return {
+        ok: true,
+        vendor: String(vendor),
+        renderer: String(renderer),
+        webglVersion: String(gl.getParameter(gl.VERSION)),
+      };
+    });
+  } finally {
+    await ctx.close();
+  }
+}
+
 async function spawnServerInstance(binPath, { dataDir = null, botDelayMs = 40 } = {}) {
   const ownsDataDir = !dataDir;
-  const resolvedDataDir = dataDir ?? (await fs.mkdtemp(path.join(os.tmpdir(), 'offline-gaming-e2e-')));
+  const resolvedDataDir =
+    dataDir ?? (await fs.mkdtemp(path.join(os.tmpdir(), 'offline-gaming-e2e-')));
   console.log(`==> Spawning ${binPath} (data_dir=${resolvedDataDir}, bot_delay_ms=${botDelayMs})`);
   const serverProc = spawn(
     binPath,
@@ -100,20 +137,45 @@ async function main() {
   const startedAt = new Date().toISOString();
   const binPath = await findExisting(BIN_CANDIDATES, 'host-headless binary');
   const chromePath = await findExisting(CHROME_CANDIDATES, 'Chrome/Chromium binary');
-  const screenshotDir = path.join(ROOT, 'docs', 'reports', 'screenshots');
+  const screenshotDir = process.env.E2E_SCREENSHOT_DIR
+    ? path.resolve(process.env.E2E_SCREENSHOT_DIR)
+    : path.join(ROOT, 'docs', 'reports', 'screenshots');
   const resultsDir = path.join(ROOT, 'test-results');
+  await fs.mkdir(screenshotDir, { recursive: true });
   await fs.mkdir(resultsDir, { recursive: true });
 
   const spawnServer = (opts) => spawnServerInstance(binPath, opts);
 
-  console.log(`==> Launching headless Chrome: ${chromePath}`);
+  const launchArgs = USE_GPU
+    ? [
+        '--headless=new',
+        '--enable-gpu',
+        '--ignore-gpu-blocklist',
+        '--use-gl=angle',
+        process.platform === 'win32' ? '--use-angle=d3d11' : '--use-angle=vulkan',
+        ...(process.platform === 'win32' ? [] : ['--enable-features=Vulkan']),
+        '--enable-gpu-rasterization',
+        '--no-first-run',
+        '--no-default-browser-check',
+      ]
+    : ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'];
+
+  console.log(
+    `==> Launching headless Chrome (${USE_GPU ? 'GPU enabled' : 'CPU software'}): ${chromePath}`
+  );
   const browser = await chromium.launch({
     executablePath: chromePath,
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
+    headless: !USE_GPU,
+    args: launchArgs,
   });
 
   try {
+    let gpuProbe = null;
+    if (USE_GPU) {
+      gpuProbe = await probeChromeGpu(browser);
+      console.log(`    [gpu-probe] ${JSON.stringify(gpuProbe)}`);
+    }
+
     // 1. Existing CABO E2E suite (untouched spec, clean server instance)
     const caboSrv = await spawnServer({ botDelayMs: 40 });
     let caboMetrics;
@@ -129,6 +191,8 @@ async function main() {
     const summary = {
       startedAt,
       finishedAt: new Date().toISOString(),
+      gpuEnabled: USE_GPU,
+      gpuProbe,
       passed: Boolean(caboMetrics.passed && allMetrics.passed),
       checks: [...caboMetrics.checks, ...allMetrics.checks],
       screenshots: [...caboMetrics.screenshots, ...allMetrics.screenshots],
@@ -147,6 +211,7 @@ async function main() {
   } finally {
     await browser.close();
   }
+  process.exit(0);
 }
 
 main().catch((err) => {

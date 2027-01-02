@@ -371,7 +371,7 @@ fn load_asset(
             return Some((
                 bytes,
                 content_type_for(clean_rel),
-                cache_control_for(clean_rel),
+                cache_control_for(clean_rel, true),
             ));
         }
     }
@@ -380,7 +380,7 @@ fn load_asset(
         (
             file.data.into_owned(),
             content_type_for(clean_rel),
-            cache_control_for(clean_rel),
+            cache_control_for(clean_rel, cfg!(debug_assertions)),
         )
     })
 }
@@ -433,9 +433,11 @@ fn content_type_for(path: &str) -> &'static str {
     }
 }
 
-fn cache_control_for(path: &str) -> &'static str {
+fn cache_control_for(path: &str, dev_no_cache: bool) -> &'static str {
     if path == "index.html" || path.ends_with(".html") {
         "no-cache"
+    } else if dev_no_cache {
+        "no-store"
     } else if path.starts_with("pkg/") || path.starts_with("assets/") {
         "public, max-age=86400"
     } else {

@@ -15,14 +15,17 @@ Optional custom directories (for persisted presets and zero-code [Visual Packs](
 ./host-tv --data-dir ./data --packs-dir ./packs
 ```
 
-From source:
+From source (cross-platform via `cargo xtask` on Windows, macOS, and Linux):
 
 ```bash
-make setup
-make run-tv
-# Or with experimental Bevy Solari path tracing:
-make run-tv-solari
+cargo xtask setup
+cargo xtask dev --watch-packs          # Headless LAN server + auto Trunk live reload on :8081 if installed
+cargo xtask dev --tv --watch-packs     # Fast incremental 3D TV host (dynamic_linking)
+# Or launch Bevy Solari path tracing directly (use WGPU_BACKEND=vulkan on Windows NVIDIA):
+cargo run -p host-tv --features "desktop-audio,gamepad,solari" -- --graphics solari --watch-packs
 ```
+
+On macOS/Linux with `make`, `make setup`, `make run-tv`, and `make run-tv-solari` are also available.
 
 ### Option B: Headless LAN Host (`host-headless`) — No GPU Needed
 

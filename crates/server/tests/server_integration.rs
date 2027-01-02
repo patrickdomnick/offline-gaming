@@ -183,6 +183,7 @@ async fn http_endpoints_spa_fallback_and_preset_persistence() {
         enable_mdns: false,
         mdns_hostname: "play".into(),
         bot_delay_ms: 10,
+        watch_packs: false,
     };
 
     let server = start_server(config.clone()).await.expect("start server");
@@ -285,6 +286,7 @@ async fn full_multi_client_ws_flow_privacy_reconnect_host_handoff_and_match() {
         enable_mdns: false,
         mdns_hostname: "play".into(),
         bot_delay_ms: 10,
+        watch_packs: false,
     })
     .await
     .expect("start server");
@@ -727,6 +729,7 @@ async fn threaded_server_wrapper_handles_host_commands_and_snapshots() {
         enable_mdns: false,
         mdns_hostname: "play".into(),
         bot_delay_ms: 10,
+        watch_packs: false,
     })
     .expect("spawn server thread");
 
@@ -959,6 +962,7 @@ async fn visual_pack_upload_assets_presets_reload_delete_and_security_guards() {
         enable_mdns: false,
         mdns_hostname: "play".into(),
         bot_delay_ms: 10,
+        watch_packs: false,
     })
     .await
     .expect("start server");
@@ -1294,6 +1298,7 @@ async fn room_capacity_spectator_demotion_and_promotion() {
         enable_mdns: false,
         mdns_hostname: "play".into(),
         bot_delay_ms: 10,
+        watch_packs: false,
     })
     .await
     .expect("start server");

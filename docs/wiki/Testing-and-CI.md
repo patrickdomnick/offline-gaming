@@ -4,18 +4,28 @@
 
 ## 1. Fast Local Development Loop
 
+Use the cross-platform `cargo xtask` runner (works identically on Windows PowerShell, macOS, and Linux):
+
 ```bash
-# Daily fast loop (<10 seconds incremental):
-make verify-fast
-# Runs: contracts + cargo fmt --check + cargo clippy (default members) + cargo test (default members)
+# Daily fast loop:
+cargo xtask verify-fast
+# Runs: contracts + Dependabot self-test + cargo fmt --check + clippy + tests (auto-uses cargo-nextest if installed)
 
 # Full pre-release / PR loop:
-make verify-full
-# Adds: workspace clippy, cargo-deny/audit, WASM build, release host-headless,
-# Playwright Chromium E2E, host-tv MinimalPlugins tests, and Solari feature check.
+cargo xtask verify-full
+# Or with real hardware GPU E2E (browser + native Bevy 3D host-tv):
+cargo xtask verify-full --gpu --tv-gpu
 ```
 
-Individual targets:
+On macOS/Linux, `make verify-fast`, `make verify-full`, `make contracts`, `make e2e`, and `make audit` also work.
+
+Live dev & hot-reload helpers:
+
+- `cargo xtask build-web --dev` — Fast incremental `wasm-dev` build (no LTO, skips gzip budget gate)
+- `cargo xtask dev --watch-packs` — Starts the backend with `--watch-packs` and launches `trunk serve` (`crates/client-web/Trunk.toml`, proxying `/api`, `/packs`, `/ws` to `:8080`) on `:8081` if `trunk` is installed
+- `bacon.toml` — Background `check`, `clippy`, `test`, `run-headless`, and `run-tv` auto-restart jobs
+
+Individual checks:
 
 - `make contracts` — Runs `node scripts/check-contracts.mjs` (<100 ms, **6 checks**):
   1. `offline-urls` — Zero external URLs/CDNs in `crates/client-web` and `crates/server/web-dist/index.html`
@@ -24,7 +34,8 @@ Individual targets:
   4. `release-please-sync` — `release-please-config.json` & `.release-please-manifest.json` valid and synced to `Cargo.toml`
   5. `wiki-sidebar-links` — Every page linked in `docs/wiki/_Sidebar.md` exists
   6. `game-catalog-and-mod-docs` — All 8 game crates (`game-cabo`, `game-uno`, `game-flip7`, `game-flip7-vengeance`, `game-nope`, `game-skyjo`, `game-exploding-kittens`, `game-wizard`) appear in root `Cargo.toml` workspace `members` and exist under `crates/<crate>/Cargo.toml`, and `docs/wiki/Visual-Packs-and-Modding.md` exists and documents all 8 game IDs
-- `make e2e` — Builds the real `wasm-release` Leptos bundle and release `host-headless`, then runs `node tests/e2e/run-e2e.mjs` reusing system Chrome.
+- `cargo xtask e2e` / `make e2e` — Runs `node tests/e2e/run-e2e.mjs` reusing system Chrome/Edge (supports `E2E_GPU=1` for hardware GPU acceleration and `E2E_SCREENSHOT_DIR=<dir>`).
+- `cargo xtask e2e --gpu --tv` — Also runs `node tests/e2e/run-tv-gpu-e2e.mjs` against the native Bevy 3D `host-tv` binary (Vulkan High live CABO E2E, DX12 High probe on Windows, and Vulkan Solari RT smoke + screenshot capture).
 - `make audit` — Runs `cargo deny check` (advisories, licenses, bans, sources) and `cargo audit` (if installed locally).
 
 ## 2. GitHub Actions Pipeline

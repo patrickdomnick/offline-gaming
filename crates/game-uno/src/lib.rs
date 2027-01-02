@@ -1,11 +1,14 @@
 //! Deterministic, WASM-safe UNO game engine implementing
 //! [`platform_core::GameModule`].
 
+#[cfg(feature = "engine")]
 pub mod bot;
+#[cfg(feature = "engine")]
 pub mod engine;
 pub mod rules;
 pub mod types;
 
+#[cfg(feature = "engine")]
 pub use engine::{
     MAX_PLAYERS, MIN_PLAYERS, STARTING_HAND_SIZE, UnoGame, UnoState, build_card_keys,
     build_standard_deck,

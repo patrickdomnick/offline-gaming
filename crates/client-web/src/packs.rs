@@ -93,16 +93,28 @@ pub fn compatible_packs<'a>(
         .collect()
 }
 
+/// Appends a monotonic revision query string (`?v=<rev>`) to local pack asset URLs
+/// so browser caches bust immediately after an in-place Visual Pack reload.
+pub fn versioned_pack_url(url: &str, revision: u64) -> String {
+    if revision == 0 {
+        return url.to_owned();
+    }
+    let sep = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{sep}v={revision}")
+}
+
 /// Returns the local `/packs/<id>/cards/...` URL for `card_key` if overridden by `pack`.
 pub fn card_asset_url(pack: Option<&VisualPackSummary>, card_key: &str) -> Option<String> {
-    let url = pack?.cards.get(card_key)?;
-    safe_pack_url(url).map(ToOwned::to_owned)
+    let pack = pack?;
+    let url = pack.cards.get(card_key)?;
+    safe_pack_url(url).map(|u| versioned_pack_url(u, pack.revision))
 }
 
 /// Returns the local `/packs/<id>/sfx/...` URL for `cue_key` if overridden by `pack`.
 pub fn sfx_asset_url(pack: Option<&VisualPackSummary>, cue_key: &str) -> Option<String> {
-    let url = pack?.sfx.get(cue_key)?;
-    safe_pack_url(url).map(ToOwned::to_owned)
+    let pack = pack?;
+    let url = pack.sfx.get(cue_key)?;
+    safe_pack_url(url).map(|u| versioned_pack_url(u, pack.revision))
 }
 
 /// Returns the pack's custom game title if provided in `strings.json`, else `fallback`.
@@ -177,7 +189,11 @@ pub fn apply_pack_theme(pack: Option<&VisualPackSummary>) {
         let _ = style.remove_property(var);
     }
 
-    let font_url = pack.font_url.as_deref().and_then(safe_pack_url);
+    let font_url = pack
+        .font_url
+        .as_deref()
+        .and_then(safe_pack_url)
+        .map(|u| versioned_pack_url(u, pack.revision));
     if let Some(theme) = &pack.theme {
         let bg_primary = theme.bg_primary.as_deref().and_then(sanitize_css_value);
         set_or_clear_prop(&style, "--bg-color", bg_primary.clone());
@@ -239,7 +255,12 @@ pub fn apply_pack_theme(pack: Option<&VisualPackSummary>) {
         set_or_clear_prop(&style, "--font-display", Some(f));
     }
 
-    if let Some(bg_url) = pack.backdrop_url.as_deref().and_then(safe_pack_url) {
+    if let Some(bg_url) = pack
+        .backdrop_url
+        .as_deref()
+        .and_then(safe_pack_url)
+        .map(|u| versioned_pack_url(u, pack.revision))
+    {
         let _ = style.set_property("--backdrop-image", &format!("url(\"{bg_url}\")"));
         let _ = root_el.set_attribute("data-has-backdrop", "true");
     } else {
@@ -255,8 +276,13 @@ pub fn apply_pack_theme(pack: Option<&VisualPackSummary>) {
         remove_head_el(&document, FONT_STYLE_ID);
     }
 
-    if let Some(css_url) = pack.css_url.as_deref().and_then(safe_pack_url) {
-        upsert_theme_link(&document, css_url);
+    if let Some(css_url) = pack
+        .css_url
+        .as_deref()
+        .and_then(safe_pack_url)
+        .map(|u| versioned_pack_url(u, pack.revision))
+    {
+        upsert_theme_link(&document, &css_url);
     } else {
         remove_head_el(&document, THEME_LINK_ID);
     }

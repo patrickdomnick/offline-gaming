@@ -60,10 +60,21 @@ struct LoadedPack {
     presets: Vec<RulePreset>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct PackStoreInner {
     packs_dir: Option<PathBuf>,
     packs: BTreeMap<String, LoadedPack>,
+    revision: u64,
+}
+
+impl Default for PackStoreInner {
+    fn default() -> Self {
+        Self {
+            packs_dir: None,
+            packs: BTreeMap::new(),
+            revision: 1,
+        }
+    }
 }
 
 /// Thread-safe loader, validator, sandboxed `.zip` importer, and asset store for zero-code Visual Packs.
@@ -79,6 +90,7 @@ impl PackStore {
             inner: Arc::new(RwLock::new(PackStoreInner {
                 packs_dir,
                 packs: BTreeMap::new(),
+                revision: 1,
             })),
         };
         if let Err(err) = store.reload(catalog) {
@@ -120,10 +132,21 @@ impl PackStore {
             }
         }
 
+        let mut inner = self.write_inner();
+        inner.revision = inner.revision.saturating_add(1);
+        let rev = inner.revision;
+        for pack in loaded.values_mut() {
+            pack.summary.revision = rev;
+        }
         let summaries: Vec<VisualPackSummary> =
             loaded.values().map(|p| p.summary.clone()).collect();
-        self.write_inner().packs = loaded;
+        inner.packs = loaded;
         Ok(summaries)
+    }
+
+    /// Returns the current monotonic pack-store revision.
+    pub fn revision(&self) -> u64 {
+        self.read_inner().revision
     }
 
     pub fn list_summaries(&self) -> Vec<VisualPackSummary> {
@@ -333,9 +356,12 @@ impl PackStore {
             let _ = std::fs::remove_dir_all(&backup_dir);
         }
 
-        let loaded = load_pack_from_dir(&dest_dir, catalog)?;
+        let mut loaded = load_pack_from_dir(&dest_dir, catalog)?;
+        let mut inner = self.write_inner();
+        inner.revision = inner.revision.saturating_add(1);
+        loaded.summary.revision = inner.revision;
         let summary = loaded.summary.clone();
-        self.write_inner().packs.insert(summary.id.clone(), loaded);
+        inner.packs.insert(summary.id.clone(), loaded);
         Ok(summary)
     }
 
@@ -348,6 +374,7 @@ impl PackStore {
             let Some(removed) = inner.packs.remove(pack_id) else {
                 return Err(PackError::NotFound(pack_id.to_owned()));
             };
+            inner.revision = inner.revision.saturating_add(1);
             removed.dir
         };
         if dir.exists() {
@@ -366,6 +393,55 @@ impl PackStore {
         self.inner
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// Computes a fast deterministic FNV-1a fingerprint of all files under `dir`
+/// (relative path, size, and modified timestamp) for lightweight `--watch-packs` polling.
+pub fn compute_dir_fingerprint(dir: &Path) -> u64 {
+    let mut entries: Vec<(String, u64, u128)> = Vec::new();
+    collect_fingerprint_entries(dir, dir, &mut entries);
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for (rel, len, mtime) in entries {
+        for b in rel.bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        for b in len.to_le_bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        for b in mtime.to_le_bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    hash
+}
+
+fn collect_fingerprint_entries(root: &Path, dir: &Path, out: &mut Vec<(String, u64, u128)>) {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_fingerprint_entries(root, &path, out);
+        } else if let Ok(meta) = entry.metadata() {
+            let rel = path
+                .strip_prefix(root)
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default();
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            out.push((rel, meta.len(), mtime));
+        }
     }
 }
 
@@ -542,6 +618,7 @@ fn load_pack_from_dir(dir: &Path, catalog: &[GameDescriptor]) -> Result<LoadedPa
             theme,
             strings,
             preset_ids,
+            revision: 0,
         },
         dir: dir.to_path_buf(),
         presets,

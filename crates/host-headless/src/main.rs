@@ -50,6 +50,10 @@ struct Args {
     /// Print a Unicode QR code for the primary join URL in the terminal banner.
     #[arg(long)]
     print_qr: bool,
+
+    /// Watch `packs_dir` for changes and hot-reload Visual Packs automatically.
+    #[arg(long)]
+    watch_packs: bool,
 }
 
 #[tokio::main]
@@ -68,6 +72,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         enable_mdns: !args.no_mdns,
         mdns_hostname: args.mdns_hostname,
         bot_delay_ms: args.bot_delay_ms,
+        watch_packs: args.watch_packs,
     };
 
     let handle = start_server(config).await?;

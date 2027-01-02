@@ -107,20 +107,23 @@ pub struct CardMaterialKey {
 #[derive(Resource, Default)]
 pub struct CardMaterialCache {
     pub active_pack_id: Option<String>,
+    pub active_pack_revision: u64,
     pub materials: HashMap<CardMaterialKey, Handle<StandardMaterial>>,
     pub images: HashMap<CardMaterialKey, Handle<Image>>,
 }
 
 impl CardMaterialCache {
-    /// Synchronizes the cache with the active pack ID. Clears cached handles whenever the pack changes.
-    /// Returns `true` if the active pack changed and callers should refresh card materials.
-    pub fn sync_active_pack(&mut self, pack_id: Option<&str>) -> bool {
-        if self.active_pack_id.as_deref() == pack_id {
+    /// Synchronizes the cache with the active pack ID and revision. Clears cached handles whenever
+    /// either the pack changes or an in-place reload bumps the pack revision.
+    /// Returns `true` if the cache was invalidated and callers should refresh card materials.
+    pub fn sync_active_pack(&mut self, pack_id: Option<&str>, revision: u64) -> bool {
+        if self.active_pack_id.as_deref() == pack_id && self.active_pack_revision == revision {
             return false;
         }
         self.materials.clear();
         self.images.clear();
         self.active_pack_id = pack_id.map(str::to_owned);
+        self.active_pack_revision = revision;
         true
     }
 
@@ -857,10 +860,12 @@ pub fn sync_table_entities(
     };
 
     let active_pack = tv_state.active_pack();
-    let pack_changed = assets_res
-        .card_cache
-        .as_mut()
-        .is_some_and(|cache| cache.sync_active_pack(active_pack.map(|p| p.id.as_str())));
+    let pack_changed = assets_res.card_cache.as_mut().is_some_and(|cache| {
+        cache.sync_active_pack(
+            active_pack.map(|p| p.id.as_str()),
+            active_pack.map(|p| p.revision).unwrap_or(0),
+        )
+    });
 
     let scene = snapshot.table_scene.as_ref();
     let desired_seats = build_desired_seats(snapshot, scene);
@@ -1081,23 +1086,35 @@ fn resolve_card_cap_materials(
     (face_mat, back_mat)
 }
 
+type CardFilter = (
+    Without<SeatAvatarEntity>,
+    Without<CardVisualSlabMarker>,
+    Without<ActiveSeatSpotlight>,
+);
 type SlabFilter = (
     With<CardVisualSlabMarker>,
     Without<TableCardEntity>,
     Without<SeatAvatarEntity>,
+    Without<ActiveSeatSpotlight>,
 );
-type SpotlightFilter = (Without<SeatAvatarEntity>, Without<TableCardEntity>);
+type SeatFilter = (
+    Without<TableCardEntity>,
+    Without<CardVisualSlabMarker>,
+    Without<ActiveSeatSpotlight>,
+);
+type SpotlightFilter = (
+    Without<SeatAvatarEntity>,
+    Without<TableCardEntity>,
+    Without<CardVisualSlabMarker>,
+);
 
 /// Smoothly animates cards (slide, flip, scale), avatar idle bounce, highlight pulse, and spotlight sweep.
 pub fn animate_studio_entities(
     time: Res<Time>,
     theme_state: Option<Res<StudioThemeState>>,
-    mut cards_q: Query<
-        (&TableCardEntity, &mut Transform, Option<&Children>),
-        Without<SeatAvatarEntity>,
-    >,
+    mut cards_q: Query<(&TableCardEntity, &mut Transform, Option<&Children>), CardFilter>,
     mut slab_q: Query<&mut Transform, SlabFilter>,
-    mut seats_q: Query<(&SeatAvatarEntity, &mut Transform), Without<TableCardEntity>>,
+    mut seats_q: Query<(&SeatAvatarEntity, &mut Transform), SeatFilter>,
     mut spotlight_q: Query<(&ActiveSeatSpotlight, &mut Transform, &mut SpotLight), SpotlightFilter>,
 ) {
     let dt = time.delta_secs().min(0.05);
@@ -2178,6 +2195,7 @@ mod tests {
             }),
             strings: None,
             preset_ids: Vec::new(),
+            revision: 1,
         }
     }
 
@@ -2466,10 +2484,12 @@ mod tests {
         assert!(materials.get(&fallback_handle).is_some());
         assert_eq!(cache.len(), 2);
 
-        // Switching active pack invalidates cached handles cleanly.
-        assert!(cache.sync_active_pack(Some("pack-b")));
+        // Switching active pack or bumping revision invalidates cached handles cleanly.
+        assert!(cache.sync_active_pack(Some("pack-b"), 1));
         assert!(cache.is_empty());
-        assert!(!cache.sync_active_pack(Some("pack-b")));
+        assert!(!cache.sync_active_pack(Some("pack-b"), 1));
+        assert!(cache.sync_active_pack(Some("pack-b"), 2));
+        assert!(!cache.sync_active_pack(Some("pack-b"), 2));
     }
 
     #[test]

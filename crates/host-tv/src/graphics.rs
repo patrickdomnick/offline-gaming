@@ -155,7 +155,6 @@ pub fn resolve_graphics_tier_with_notice(
                 } else {
                     "GPU does not advertise required Solari ray-tracing features; falling back to High"
                 };
-                tracing::warn!("{reason}");
                 (GraphicsTier::High, Some(reason.to_owned()))
             }
         }
@@ -228,6 +227,7 @@ pub struct GraphicsSettings {
     pub preference: GraphicsPreference,
     pub active_tier: GraphicsTier,
     pub solari_compiled: bool,
+    pub solari_plugins_installed: bool,
     pub rt_supported: bool,
     pub adapter_name: Option<String>,
     pub fallback_notice: Option<String>,
@@ -236,12 +236,27 @@ pub struct GraphicsSettings {
 
 impl GraphicsSettings {
     pub fn new(preference: GraphicsPreference) -> Self {
-        let (active_tier, fallback_notice) =
-            resolve_graphics_tier_with_notice(preference, None, SOLARI_COMPILED, false);
+        let solari_plugins_installed = SOLARI_COMPILED && preference == GraphicsPreference::Solari;
+        let (active_tier, fallback_notice) = if preference == GraphicsPreference::Solari {
+            if SOLARI_COMPILED {
+                // Defer Solari RT capability warning until `apply_adapter_probe` runs.
+                (GraphicsTier::High, None)
+            } else {
+                let (tier, notice) =
+                    resolve_graphics_tier_with_notice(preference, None, SOLARI_COMPILED, false);
+                if let Some(reason) = &notice {
+                    tracing::warn!("{reason}");
+                }
+                (tier, notice)
+            }
+        } else {
+            resolve_graphics_tier_with_notice(preference, None, SOLARI_COMPILED, false)
+        };
         Self {
             preference,
             active_tier,
             solari_compiled: SOLARI_COMPILED,
+            solari_plugins_installed,
             rt_supported: false,
             adapter_name: None,
             fallback_notice,
@@ -250,7 +265,7 @@ impl GraphicsSettings {
     }
 
     pub fn solari_available(&self) -> bool {
-        self.solari_compiled && self.rt_supported
+        self.solari_compiled && self.solari_plugins_installed && self.rt_supported
     }
 
     pub fn apply_adapter_probe(
@@ -266,6 +281,11 @@ impl GraphicsSettings {
             self.solari_compiled,
             self.rt_supported,
         );
+        if self.preference == GraphicsPreference::Solari
+            && let Some(reason) = &notice
+        {
+            tracing::warn!("{reason}");
+        }
         if self.active_tier != tier || self.fallback_notice != notice {
             self.active_tier = tier;
             self.fallback_notice = notice;
@@ -276,6 +296,7 @@ impl GraphicsSettings {
             preference = %self.preference,
             tier = self.active_tier.label(),
             solari_compiled = self.solari_compiled,
+            solari_plugins_installed = self.solari_plugins_installed,
             rt_supported = self.rt_supported,
             "Resolved TV graphics tier"
         );
@@ -492,5 +513,28 @@ mod tests {
             GraphicsTier::High.cycle_next_available(true),
             GraphicsTier::SolariPathTracing
         );
+    }
+
+    #[test]
+    fn f2_cycle_skips_solari_when_plugins_not_installed_at_startup() {
+        let mut settings = GraphicsSettings {
+            preference: GraphicsPreference::High,
+            active_tier: GraphicsTier::High,
+            solari_compiled: true,
+            solari_plugins_installed: false,
+            rt_supported: true,
+            adapter_name: Some("NVIDIA GeForce RTX 4070".to_owned()),
+            fallback_notice: None,
+            dirty: false,
+        };
+        assert!(!settings.solari_available());
+        settings.cycle_tier();
+        assert_eq!(settings.active_tier, GraphicsTier::Low);
+
+        settings.solari_plugins_installed = true;
+        settings.active_tier = GraphicsTier::High;
+        assert!(settings.solari_available());
+        settings.cycle_tier();
+        assert_eq!(settings.active_tier, GraphicsTier::SolariPathTracing);
     }
 }

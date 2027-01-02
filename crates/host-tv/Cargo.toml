@@ -7,6 +7,7 @@ repository.workspace = true
 
 [features]
 default = []
+dev = ["bevy/dynamic_linking"]
 desktop-audio = ["bevy/audio"]
 gamepad = ["bevy/bevy_gilrs"]
 solari = ["bevy/bevy_solari"]

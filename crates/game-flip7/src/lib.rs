@@ -1,11 +1,14 @@
 //! Deterministic, WASM-safe Flip 7 game engine implementing
 //! [`platform_core::GameModule`].
 
+#[cfg(feature = "engine")]
 pub mod bot;
+#[cfg(feature = "engine")]
 pub mod engine;
 pub mod rules;
 pub mod types;
 
+#[cfg(feature = "engine")]
 pub use engine::{
     FLIP7_TARGET_COUNT, Flip7Game, Flip7State, MAX_PLAYERS, MIN_PLAYERS, PendingActionState,
     QueuedStep, ScoreBreakdown, build_standard_deck, calculate_hand_score, count_distinct_numbers,

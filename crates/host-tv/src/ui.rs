@@ -759,6 +759,9 @@ pub fn handle_tv_shortcuts(
     if keys.just_pressed(KeyCode::F2) {
         graphics.cycle_tier();
     }
+    if keys.just_pressed(KeyCode::F5) {
+        send_cmd(&bridge, HostCommand::ReloadVisualPacks);
+    }
     if keys.just_pressed(KeyCode::KeyR) {
         ui_state.show_rules = !ui_state.show_rules;
     }
@@ -793,15 +796,11 @@ pub fn handle_tv_shortcuts(
     }
 }
 
-/// Synchronizes the game-agnostic Bevy UI overlay from [`LatestTvState`], [`GraphicsSettings`], and [`TvUiState`].
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub fn sync_tv_ui(
-    mut commands: Commands,
+/// Synchronizes the top bar brand, room code, status text, graphics badge, and fallback notice.
+#[allow(clippy::type_complexity)]
+pub fn sync_tv_top_bar_ui(
     tv_state: Res<LatestTvState>,
     graphics: Res<GraphicsSettings>,
-    ui_state: Res<TvUiState>,
-    mut images: ResMut<Assets<Image>>,
-    mut qr_cache: ResMut<QrTextureCache>,
     mut last_rev: Local<u64>,
     mut top_texts: ParamSet<(
         Query<&mut Text, With<TopBrandText>>,
@@ -810,46 +809,7 @@ pub fn sync_tv_ui(
         Query<&mut Text, With<GraphicsBadgeText>>,
         Query<(&mut Text, &mut Node), With<FallbackNoticeText>>,
     )>,
-    mut lobby_nodes: ParamSet<(
-        Query<&mut Node, With<LobbyOverlayRoot>>,
-        Query<&mut ImageNode, With<LobbyQrImage>>,
-        Query<&mut Text, With<LobbyJoinUrlText>>,
-        Query<&mut Text, With<LobbyMdnsUrlText>>,
-        Query<&mut Text, With<LobbyRoomCodeBigText>>,
-        Query<&mut Text, With<LobbyHeaderText>>,
-        Query<&mut Text, With<LobbyRulesSummaryText>>,
-        Query<&mut Text, With<LobbyErrorText>>,
-    )>,
-    mut lobby_extras: ParamSet<(
-        Query<&mut Node, With<LobbyPackBadge>>,
-        Query<&mut Text, With<LobbyPackBadgeText>>,
-        Query<(&mut Text, &mut Node), With<LobbySpectatorsText>>,
-    )>,
-    roster_q: Query<Entity, With<LobbyRosterContainer>>,
-    mut hud_nodes: ParamSet<(
-        Query<&mut Node, With<InGameHudRoot>>,
-        Query<(&mut Node, &mut BorderColor), With<SceneBanner>>,
-        Query<&mut Text, With<SceneBannerText>>,
-        Query<&mut Text, With<HudDeckInfoText>>,
-        Query<&mut Text, With<HudStageText>>,
-        Query<&mut Text, With<HudEventFeedText>>,
-    )>,
-    scoreboard_q: Query<Entity, With<HudScoreboardContainer>>,
-    mut round_nodes: ParamSet<(
-        Query<&mut Node, With<RoundOverlayRoot>>,
-        Query<&mut Text, With<RoundOverlayTitleText>>,
-        Query<&mut Text, With<RoundOverlaySubtitleText>>,
-        Query<&mut Node, With<RoundNextButton>>,
-    )>,
-    standings_q: Query<Entity, With<RoundStandingsContainer>>,
-    mut rules_nodes: ParamSet<(
-        Query<&mut Node, With<RulesDrawerRoot>>,
-        Query<&mut Text, With<RulesDrawerTitleText>>,
-        Query<&mut Text, With<RulesDrawerBodyText>>,
-        Query<&mut Node, With<TopLobbyButton>>,
-    )>,
 ) {
-    // Always keep graphics badge & rules drawer visibility fresh (even if no server snapshot changed).
     if let Ok(mut text) = top_texts.p3().single_mut() {
         text.0 = format!("{} [F2]", graphics.active_tier.short_badge());
     }
@@ -862,6 +822,43 @@ pub fn sync_tv_ui(
             node.display = Display::None;
         }
     }
+
+    if *last_rev == tv_state.revision {
+        return;
+    }
+    *last_rev = tv_state.revision;
+
+    let Some(snapshot) = tv_state.snapshot.as_ref() else {
+        return;
+    };
+    let active_pack = tv_state.active_pack();
+    let scene = snapshot.table_scene.as_ref();
+    let game_title = resolve_game_title(snapshot, active_pack);
+
+    if let Ok(mut brand) = top_texts.p0().single_mut() {
+        brand.0 = format!("OFFLINE ARENA - {}", game_title.to_uppercase());
+    }
+    if let Ok(mut room_t) = top_texts.p1().single_mut() {
+        room_t.0 = format!("ROOM {}", snapshot.room.room_code);
+    }
+    if let Ok(mut status_t) = top_texts.p2().single_mut() {
+        status_t.0 = format_top_status(scene);
+    }
+}
+
+/// Synchronizes the collapsible rules drawer and top-bar lobby button visibility.
+#[allow(clippy::type_complexity)]
+pub fn sync_tv_rules_drawer_ui(
+    tv_state: Res<LatestTvState>,
+    ui_state: Res<TvUiState>,
+    mut last_rev: Local<u64>,
+    mut rules_nodes: ParamSet<(
+        Query<&mut Node, With<RulesDrawerRoot>>,
+        Query<&mut Text, With<RulesDrawerTitleText>>,
+        Query<&mut Text, With<RulesDrawerBodyText>>,
+        Query<&mut Node, With<TopLobbyButton>>,
+    )>,
+) {
     if let Ok(mut drawer) = rules_nodes.p0().single_mut() {
         drawer.display = if ui_state.show_rules {
             Display::Flex
@@ -889,20 +886,7 @@ pub fn sync_tv_ui(
     let Some(snapshot) = tv_state.snapshot.as_ref() else {
         return;
     };
-
-    let scene = snapshot.table_scene.as_ref();
-    let game_title = resolve_game_title(snapshot, active_pack);
-    let in_lobby = snapshot.room.status == RoomStatus::Lobby || scene.is_none();
-
-    if let Ok(mut brand) = top_texts.p0().single_mut() {
-        brand.0 = format!("OFFLINE ARENA - {}", game_title.to_uppercase());
-    }
-    if let Ok(mut room_t) = top_texts.p1().single_mut() {
-        room_t.0 = format!("ROOM {}", snapshot.room.room_code);
-    }
-    if let Ok(mut status_t) = top_texts.p2().single_mut() {
-        status_t.0 = format_top_status(scene);
-    }
+    let in_lobby = snapshot.room.status == RoomStatus::Lobby || snapshot.table_scene.is_none();
     if let Ok(mut top_lobby_btn) = rules_nodes.p3().single_mut() {
         top_lobby_btn.display = if in_lobby {
             Display::None
@@ -910,8 +894,40 @@ pub fn sync_tv_ui(
             Display::Flex
         };
     }
+}
 
-    // --- Lobby overlay ---
+/// Synchronizes the main lobby overlay, QR texture, join URLs, rules summary, error text, and roster.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn sync_tv_lobby_main_ui(
+    mut commands: Commands,
+    tv_state: Res<LatestTvState>,
+    mut images: ResMut<Assets<Image>>,
+    mut qr_cache: ResMut<QrTextureCache>,
+    mut last_rev: Local<u64>,
+    mut lobby_nodes: ParamSet<(
+        Query<&mut Node, With<LobbyOverlayRoot>>,
+        Query<&mut ImageNode, With<LobbyQrImage>>,
+        Query<&mut Text, With<LobbyJoinUrlText>>,
+        Query<&mut Text, With<LobbyMdnsUrlText>>,
+        Query<&mut Text, With<LobbyRoomCodeBigText>>,
+        Query<&mut Text, With<LobbyHeaderText>>,
+        Query<&mut Text, With<LobbyRulesSummaryText>>,
+        Query<&mut Text, With<LobbyErrorText>>,
+    )>,
+    roster_q: Query<Entity, With<LobbyRosterContainer>>,
+) {
+    if *last_rev == tv_state.revision {
+        return;
+    }
+    *last_rev = tv_state.revision;
+
+    let Some(snapshot) = tv_state.snapshot.as_ref() else {
+        return;
+    };
+    let active_pack = tv_state.active_pack();
+    let game_title = resolve_game_title(snapshot, active_pack);
+    let in_lobby = snapshot.room.status == RoomStatus::Lobby || snapshot.table_scene.is_none();
+
     if let Ok(mut n) = lobby_nodes.p0().single_mut() {
         n.display = if in_lobby {
             Display::Flex
@@ -920,161 +936,214 @@ pub fn sync_tv_ui(
         };
     }
 
-    if in_lobby {
-        ensure_qr_texture(&snapshot.primary_join_url, &mut images, &mut qr_cache);
-        if let (Some(handle), Ok(mut img_node)) = (&qr_cache.handle, lobby_nodes.p1().single_mut())
-        {
-            img_node.image = handle.clone();
-        }
-        if let Ok(mut url_t) = lobby_nodes.p2().single_mut() {
-            url_t.0 = snapshot.primary_join_url.clone();
-        }
-        if let Ok(mut mdns_t) = lobby_nodes.p3().single_mut() {
-            mdns_t.0 = snapshot
-                .mdns_url
-                .as_deref()
-                .map(|m| format!("or {m}"))
-                .unwrap_or_default();
-        }
-        if let Ok(mut code_t) = lobby_nodes.p4().single_mut() {
-            code_t.0 = format!("CODE: {}", snapshot.room.room_code);
-        }
-        if let Ok(mut header_t) = lobby_nodes.p5().single_mut() {
-            header_t.0 = format!(
-                "{} ({} / {})",
-                game_title.to_uppercase(),
-                snapshot.room.players.len(),
-                snapshot.room.max_seats
-            );
-        }
-        if let Ok(mut badge_node) = lobby_extras.p0().single_mut() {
-            badge_node.display = if active_pack.is_some() {
-                Display::Flex
-            } else {
-                Display::None
-            };
-        }
-        if let Ok(mut badge_text) = lobby_extras.p1().single_mut() {
-            badge_text.0 = active_pack
-                .map(|p| format!("PACK: {}", p.name))
-                .unwrap_or_default();
-        }
-        if let Ok((mut spec_t, mut spec_node)) = lobby_extras.p2().single_mut() {
-            if snapshot.room.spectators.is_empty() {
-                spec_t.0.clear();
-                spec_node.display = Display::None;
-            } else {
-                let names: Vec<&str> = snapshot
-                    .room
-                    .spectators
-                    .iter()
-                    .map(|s| s.name.as_str())
-                    .collect();
-                spec_t.0 = format!(
-                    "SPECTATORS ({}): {}",
-                    snapshot.room.spectators.len(),
-                    names.join(", ")
-                );
-                spec_node.display = Display::Flex;
-            }
-        }
-        if let Ok(mut rules_t) = lobby_nodes.p6().single_mut() {
-            rules_t.0 = format_lobby_rules_summary(snapshot, active_pack);
-        }
-        if let Ok(mut err_t) = lobby_nodes.p7().single_mut() {
-            err_t.0 = tv_state.last_error.clone().unwrap_or_default();
-        }
-
-        if let Ok(container) = roster_q.single() {
-            commands.entity(container).despawn_children();
-            commands.entity(container).with_children(|list| {
-                if snapshot.room.players.is_empty() {
-                    list.spawn((
-                        Text::new(
-                            "Waiting for players to scan the QR code or press [B] for a bot.",
-                        ),
-                        TextFont::from_font_size(13.0),
-                        TextColor(TEXT_MUTED),
-                    ));
-                }
-                for p in &snapshot.room.players {
-                    let av = p.avatar.clamped();
-                    let dot_color = Color::srgb_u8(av.rgb[0], av.rgb[1], av.rgb[2]);
-                    let mut tag = Vec::new();
-                    if p.is_host {
-                        tag.push("HOST");
-                    }
-                    if p.is_bot {
-                        tag.push("BOT");
-                    }
-                    if !p.connected {
-                        tag.push("OFFLINE");
-                    }
-                    let tag_str = if tag.is_empty() {
-                        String::new()
-                    } else {
-                        format!("[{}]", tag.join(" "))
-                    };
-
-                    list.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            flex_direction: FlexDirection::Row,
-                            justify_content: JustifyContent::SpaceBetween,
-                            align_items: AlignItems::Center,
-                            padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
-                            border_radius: BorderRadius::px(8.0, 8.0, 8.0, 8.0),
-                            ..default()
-                        },
-                        BackgroundColor(PANEL_BG_DARK),
-                    ))
-                    .with_children(|row| {
-                        row.spawn((Node {
-                            flex_direction: FlexDirection::Row,
-                            align_items: AlignItems::Center,
-                            column_gap: Val::Px(10.0),
-                            ..default()
-                        },))
-                            .with_children(|left| {
-                                left.spawn((
-                                    Node {
-                                        width: Val::Px(14.0),
-                                        height: Val::Px(14.0),
-                                        border_radius: BorderRadius::MAX,
-                                        ..default()
-                                    },
-                                    BackgroundColor(dot_color),
-                                ));
-                                left.spawn((
-                                    Text::new(p.name.clone()),
-                                    TextFont::from_font_size(14.0),
-                                    TextColor(TEXT_PRIMARY),
-                                ));
-                                if !tag_str.is_empty() {
-                                    left.spawn((
-                                        Text::new(tag_str),
-                                        TextFont::from_font_size(11.0),
-                                        TextColor(GOLD_ACCENT),
-                                    ));
-                                }
-                            });
-                        if p.is_bot {
-                            spawn_button(
-                                row,
-                                "X",
-                                BTN_DANGER,
-                                Color::NONE,
-                                TvButtonAction::RemoveBot(p.id.clone()),
-                                None::<()>,
-                            );
-                        }
-                    });
-                }
-            });
-        }
+    if !in_lobby {
+        return;
     }
 
-    // --- In-game HUD ---
+    ensure_qr_texture(&snapshot.primary_join_url, &mut images, &mut qr_cache);
+    if let (Some(handle), Ok(mut img_node)) = (&qr_cache.handle, lobby_nodes.p1().single_mut()) {
+        img_node.image = handle.clone();
+    }
+    if let Ok(mut url_t) = lobby_nodes.p2().single_mut() {
+        url_t.0 = snapshot.primary_join_url.clone();
+    }
+    if let Ok(mut mdns_t) = lobby_nodes.p3().single_mut() {
+        mdns_t.0 = snapshot
+            .mdns_url
+            .as_deref()
+            .map(|m| format!("or {m}"))
+            .unwrap_or_default();
+    }
+    if let Ok(mut code_t) = lobby_nodes.p4().single_mut() {
+        code_t.0 = format!("CODE: {}", snapshot.room.room_code);
+    }
+    if let Ok(mut header_t) = lobby_nodes.p5().single_mut() {
+        header_t.0 = format!(
+            "{} ({} / {})",
+            game_title.to_uppercase(),
+            snapshot.room.players.len(),
+            snapshot.room.max_seats
+        );
+    }
+    if let Ok(mut rules_t) = lobby_nodes.p6().single_mut() {
+        rules_t.0 = format_lobby_rules_summary(snapshot, active_pack);
+    }
+    if let Ok(mut err_t) = lobby_nodes.p7().single_mut() {
+        err_t.0 = tv_state.last_error.clone().unwrap_or_default();
+    }
+
+    if let Ok(container) = roster_q.single() {
+        commands.entity(container).despawn_children();
+        commands.entity(container).with_children(|list| {
+            if snapshot.room.players.is_empty() {
+                list.spawn((
+                    Text::new("Waiting for players to scan the QR code or press [B] for a bot."),
+                    TextFont::from_font_size(13.0),
+                    TextColor(TEXT_MUTED),
+                ));
+            }
+            for p in &snapshot.room.players {
+                let av = p.avatar.clamped();
+                let dot_color = Color::srgb_u8(av.rgb[0], av.rgb[1], av.rgb[2]);
+                let mut tag = Vec::new();
+                if p.is_host {
+                    tag.push("HOST");
+                }
+                if p.is_bot {
+                    tag.push("BOT");
+                }
+                if !p.connected {
+                    tag.push("OFFLINE");
+                }
+                let tag_str = if tag.is_empty() {
+                    String::new()
+                } else {
+                    format!("[{}]", tag.join(" "))
+                };
+
+                list.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Row,
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                        border_radius: BorderRadius::px(8.0, 8.0, 8.0, 8.0),
+                        ..default()
+                    },
+                    BackgroundColor(PANEL_BG_DARK),
+                ))
+                .with_children(|row| {
+                    row.spawn((Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(10.0),
+                        ..default()
+                    },))
+                        .with_children(|left| {
+                            left.spawn((
+                                Node {
+                                    width: Val::Px(14.0),
+                                    height: Val::Px(14.0),
+                                    border_radius: BorderRadius::MAX,
+                                    ..default()
+                                },
+                                BackgroundColor(dot_color),
+                            ));
+                            left.spawn((
+                                Text::new(p.name.clone()),
+                                TextFont::from_font_size(14.0),
+                                TextColor(TEXT_PRIMARY),
+                            ));
+                            if !tag_str.is_empty() {
+                                left.spawn((
+                                    Text::new(tag_str),
+                                    TextFont::from_font_size(11.0),
+                                    TextColor(GOLD_ACCENT),
+                                ));
+                            }
+                        });
+                    if p.is_bot {
+                        spawn_button(
+                            row,
+                            "X",
+                            BTN_DANGER,
+                            Color::NONE,
+                            TvButtonAction::RemoveBot(p.id.clone()),
+                            None::<()>,
+                        );
+                    }
+                });
+            }
+        });
+    }
+}
+
+/// Synchronizes the lobby Visual Pack badge and spectator strip.
+#[allow(clippy::type_complexity)]
+pub fn sync_tv_lobby_extras_ui(
+    tv_state: Res<LatestTvState>,
+    mut last_rev: Local<u64>,
+    mut lobby_extras: ParamSet<(
+        Query<&mut Node, With<LobbyPackBadge>>,
+        Query<&mut Text, With<LobbyPackBadgeText>>,
+        Query<(&mut Text, &mut Node), With<LobbySpectatorsText>>,
+    )>,
+) {
+    if *last_rev == tv_state.revision {
+        return;
+    }
+    *last_rev = tv_state.revision;
+
+    let Some(snapshot) = tv_state.snapshot.as_ref() else {
+        return;
+    };
+    let in_lobby = snapshot.room.status == RoomStatus::Lobby || snapshot.table_scene.is_none();
+    if !in_lobby {
+        return;
+    }
+    let active_pack = tv_state.active_pack();
+
+    if let Ok(mut badge_node) = lobby_extras.p0().single_mut() {
+        badge_node.display = if active_pack.is_some() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+    if let Ok(mut badge_text) = lobby_extras.p1().single_mut() {
+        badge_text.0 = active_pack
+            .map(|p| format!("PACK: {}", p.name))
+            .unwrap_or_default();
+    }
+    if let Ok((mut spec_t, mut spec_node)) = lobby_extras.p2().single_mut() {
+        if snapshot.room.spectators.is_empty() {
+            spec_t.0.clear();
+            spec_node.display = Display::None;
+        } else {
+            let names: Vec<&str> = snapshot
+                .room
+                .spectators
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect();
+            spec_t.0 = format!(
+                "SPECTATORS ({}): {}",
+                snapshot.room.spectators.len(),
+                names.join(", ")
+            );
+            spec_node.display = Display::Flex;
+        }
+    }
+}
+
+/// Synchronizes the in-game HUD banner, deck/stage labels, event feed, and scoreboard.
+#[allow(clippy::type_complexity)]
+pub fn sync_tv_hud_ui(
+    mut commands: Commands,
+    tv_state: Res<LatestTvState>,
+    mut last_rev: Local<u64>,
+    mut hud_nodes: ParamSet<(
+        Query<&mut Node, With<InGameHudRoot>>,
+        Query<(&mut Node, &mut BorderColor), With<SceneBanner>>,
+        Query<&mut Text, With<SceneBannerText>>,
+        Query<&mut Text, With<HudDeckInfoText>>,
+        Query<&mut Text, With<HudStageText>>,
+        Query<&mut Text, With<HudEventFeedText>>,
+    )>,
+    scoreboard_q: Query<Entity, With<HudScoreboardContainer>>,
+) {
+    if *last_rev == tv_state.revision {
+        return;
+    }
+    *last_rev = tv_state.revision;
+
+    let Some(snapshot) = tv_state.snapshot.as_ref() else {
+        return;
+    };
+    let scene = snapshot.table_scene.as_ref();
+    let in_lobby = snapshot.room.status == RoomStatus::Lobby || scene.is_none();
+
     if let Ok(mut n) = hud_nodes.p0().single_mut() {
         n.display = if !in_lobby {
             Display::Flex
@@ -1083,199 +1152,220 @@ pub fn sync_tv_ui(
         };
     }
 
-    if let Some(scene) = scene {
-        if let Ok((mut banner_node, mut banner_border)) = hud_nodes.p1().single_mut() {
-            if scene
-                .banner_text
-                .as_deref()
-                .is_some_and(|t| !t.trim().is_empty())
-            {
-                banner_node.display = Display::Flex;
-                let border_col = scene
-                    .banner_accent_hex
-                    .as_deref()
-                    .and_then(parse_hex_color)
-                    .unwrap_or(GOLD_ACCENT);
-                *banner_border = BorderColor::all(border_col);
-            } else {
-                banner_node.display = Display::None;
-            }
-        }
-        if let Ok(mut banner_text) = hud_nodes.p2().single_mut() {
-            banner_text.0 = scene.banner_text.clone().unwrap_or_default();
-        }
-        if let Ok(mut deck_t) = hud_nodes.p3().single_mut() {
-            let top_label = scene
-                .discard_top
-                .as_ref()
-                .map(|c| {
-                    if c.label.trim().is_empty() {
-                        c.card_key.as_str()
-                    } else {
-                        c.label.as_str()
-                    }
-                })
-                .unwrap_or("-");
-            deck_t.0 = format!(
-                "DECK: {}   |   DISCARD: {} ({})",
-                scene.deck_count, scene.discard_count, top_label
-            );
-        }
-        if let Ok(mut stage_t) = hud_nodes.p4().single_mut() {
-            stage_t.0 = format!("{}  |  {}", scene.round_label, scene.phase_label);
-        }
-        if let Ok(mut feed_t) = hud_nodes.p5().single_mut() {
-            feed_t.0 = snapshot
-                .recent_events
-                .last()
-                .map(|ev| ev.summary.clone())
-                .unwrap_or_else(|| "Match in progress".to_owned());
-        }
+    let Some(scene) = scene else {
+        return;
+    };
 
-        if let Ok(sb_container) = scoreboard_q.single() {
-            commands.entity(sb_container).despawn_children();
-            commands.entity(sb_container).with_children(|list| {
-                if !scene.standings.is_empty() {
-                    for entry in &scene.standings {
-                        let av = entry.avatar.clamped();
-                        let dot_color = Color::srgb_u8(av.rgb[0], av.rgb[1], av.rgb[2]);
-                        let seat_meta = scene.seats.iter().find(|s| s.player_id == entry.player_id);
-                        let is_active = seat_meta.is_some_and(|s| s.is_active);
-                        let row_bg = if is_active {
+    if let Ok((mut banner_node, mut banner_border)) = hud_nodes.p1().single_mut() {
+        if scene
+            .banner_text
+            .as_deref()
+            .is_some_and(|t| !t.trim().is_empty())
+        {
+            banner_node.display = Display::Flex;
+            let border_col = scene
+                .banner_accent_hex
+                .as_deref()
+                .and_then(parse_hex_color)
+                .unwrap_or(GOLD_ACCENT);
+            *banner_border = BorderColor::all(border_col);
+        } else {
+            banner_node.display = Display::None;
+        }
+    }
+    if let Ok(mut banner_text) = hud_nodes.p2().single_mut() {
+        banner_text.0 = scene.banner_text.clone().unwrap_or_default();
+    }
+    if let Ok(mut deck_t) = hud_nodes.p3().single_mut() {
+        let top_label = scene
+            .discard_top
+            .as_ref()
+            .map(|c| {
+                if c.label.trim().is_empty() {
+                    c.card_key.as_str()
+                } else {
+                    c.label.as_str()
+                }
+            })
+            .unwrap_or("-");
+        deck_t.0 = format!(
+            "DECK: {}   |   DISCARD: {} ({})",
+            scene.deck_count, scene.discard_count, top_label
+        );
+    }
+    if let Ok(mut stage_t) = hud_nodes.p4().single_mut() {
+        stage_t.0 = format!("{}  |  {}", scene.round_label, scene.phase_label);
+    }
+    if let Ok(mut feed_t) = hud_nodes.p5().single_mut() {
+        feed_t.0 = snapshot
+            .recent_events
+            .last()
+            .map(|ev| ev.summary.clone())
+            .unwrap_or_else(|| "Match in progress".to_owned());
+    }
+
+    if let Ok(sb_container) = scoreboard_q.single() {
+        commands.entity(sb_container).despawn_children();
+        commands.entity(sb_container).with_children(|list| {
+            if !scene.standings.is_empty() {
+                for entry in &scene.standings {
+                    let av = entry.avatar.clamped();
+                    let dot_color = Color::srgb_u8(av.rgb[0], av.rgb[1], av.rgb[2]);
+                    let seat_meta = scene.seats.iter().find(|s| s.player_id == entry.player_id);
+                    let is_active = seat_meta.is_some_and(|s| s.is_active);
+                    let row_bg = if is_active {
+                        Color::srgba(0.12, 0.24, 0.42, 0.92)
+                    } else {
+                        PANEL_BG_DARK
+                    };
+                    let badge_suffix = seat_meta
+                        .and_then(|s| s.status_badge.as_deref())
+                        .filter(|b| !b.is_empty())
+                        .or_else(|| (!entry.badge.is_empty()).then_some(entry.badge.as_str()))
+                        .map(|b| format!(" [{b}]"))
+                        .unwrap_or_default();
+                    let score_txt = seat_meta
+                        .map(|s| s.score_label.clone())
+                        .unwrap_or_else(|| format!("{} pts", entry.score));
+
+                    list.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::SpaceBetween,
+                            align_items: AlignItems::Center,
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
+                            border_radius: BorderRadius::px(6.0, 6.0, 6.0, 6.0),
+                            border: UiRect::all(Val::Px(if is_active { 1.0 } else { 0.0 })),
+                            ..default()
+                        },
+                        BackgroundColor(row_bg),
+                        BorderColor::all(if is_active { GOLD_ACCENT } else { Color::NONE }),
+                    ))
+                    .with_children(|row| {
+                        row.spawn((Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(8.0),
+                            ..default()
+                        },))
+                            .with_children(|left| {
+                                left.spawn((
+                                    Node {
+                                        width: Val::Px(10.0),
+                                        height: Val::Px(10.0),
+                                        border_radius: BorderRadius::MAX,
+                                        ..default()
+                                    },
+                                    BackgroundColor(dot_color),
+                                ));
+                                left.spawn((
+                                    Text::new(format!("{}{}", entry.name, badge_suffix)),
+                                    TextFont::from_font_size(12.5),
+                                    TextColor(if is_active { GOLD_ACCENT } else { TEXT_PRIMARY }),
+                                ));
+                            });
+                        row.spawn((
+                            Text::new(score_txt),
+                            TextFont::from_font_size(12.5),
+                            TextColor(TEXT_MUTED),
+                        ));
+                    });
+                }
+            } else {
+                for s in &scene.seats {
+                    let av = s.avatar.clamped();
+                    let dot_color = Color::srgb_u8(av.rgb[0], av.rgb[1], av.rgb[2]);
+                    let badge_suffix = s
+                        .status_badge
+                        .as_deref()
+                        .filter(|b| !b.is_empty())
+                        .map(|b| format!(" [{b}]"))
+                        .unwrap_or_default();
+                    list.spawn((
+                        Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::SpaceBetween,
+                            align_items: AlignItems::Center,
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
+                            border_radius: BorderRadius::px(6.0, 6.0, 6.0, 6.0),
+                            border: UiRect::all(Val::Px(if s.is_active { 1.0 } else { 0.0 })),
+                            ..default()
+                        },
+                        BackgroundColor(if s.is_active {
                             Color::srgba(0.12, 0.24, 0.42, 0.92)
                         } else {
                             PANEL_BG_DARK
-                        };
-                        let badge_suffix = seat_meta
-                            .and_then(|s| s.status_badge.as_deref())
-                            .filter(|b| !b.is_empty())
-                            .or_else(|| (!entry.badge.is_empty()).then_some(entry.badge.as_str()))
-                            .map(|b| format!(" [{b}]"))
-                            .unwrap_or_default();
-                        let score_txt = seat_meta
-                            .map(|s| s.score_label.clone())
-                            .unwrap_or_else(|| format!("{} pts", entry.score));
-
-                        list.spawn((
-                            Node {
-                                width: Val::Percent(100.0),
-                                flex_direction: FlexDirection::Row,
-                                justify_content: JustifyContent::SpaceBetween,
-                                align_items: AlignItems::Center,
-                                padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
-                                border_radius: BorderRadius::px(6.0, 6.0, 6.0, 6.0),
-                                border: UiRect::all(Val::Px(if is_active { 1.0 } else { 0.0 })),
-                                ..default()
-                            },
-                            BackgroundColor(row_bg),
-                            BorderColor::all(if is_active { GOLD_ACCENT } else { Color::NONE }),
-                        ))
-                        .with_children(|row| {
-                            row.spawn((Node {
-                                flex_direction: FlexDirection::Row,
-                                align_items: AlignItems::Center,
-                                column_gap: Val::Px(8.0),
-                                ..default()
-                            },))
-                                .with_children(|left| {
-                                    left.spawn((
-                                        Node {
-                                            width: Val::Px(10.0),
-                                            height: Val::Px(10.0),
-                                            border_radius: BorderRadius::MAX,
-                                            ..default()
-                                        },
-                                        BackgroundColor(dot_color),
-                                    ));
-                                    left.spawn((
-                                        Text::new(format!("{}{}", entry.name, badge_suffix)),
-                                        TextFont::from_font_size(12.5),
-                                        TextColor(if is_active {
-                                            GOLD_ACCENT
-                                        } else {
-                                            TEXT_PRIMARY
-                                        }),
-                                    ));
-                                });
-                            row.spawn((
-                                Text::new(score_txt),
-                                TextFont::from_font_size(12.5),
-                                TextColor(TEXT_MUTED),
-                            ));
-                        });
-                    }
-                } else {
-                    for s in &scene.seats {
-                        let av = s.avatar.clamped();
-                        let dot_color = Color::srgb_u8(av.rgb[0], av.rgb[1], av.rgb[2]);
-                        let badge_suffix = s
-                            .status_badge
-                            .as_deref()
-                            .filter(|b| !b.is_empty())
-                            .map(|b| format!(" [{b}]"))
-                            .unwrap_or_default();
-                        list.spawn((
-                            Node {
-                                width: Val::Percent(100.0),
-                                flex_direction: FlexDirection::Row,
-                                justify_content: JustifyContent::SpaceBetween,
-                                align_items: AlignItems::Center,
-                                padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
-                                border_radius: BorderRadius::px(6.0, 6.0, 6.0, 6.0),
-                                border: UiRect::all(Val::Px(if s.is_active { 1.0 } else { 0.0 })),
-                                ..default()
-                            },
-                            BackgroundColor(if s.is_active {
-                                Color::srgba(0.12, 0.24, 0.42, 0.92)
-                            } else {
-                                PANEL_BG_DARK
-                            }),
-                            BorderColor::all(if s.is_active {
-                                GOLD_ACCENT
-                            } else {
-                                Color::NONE
-                            }),
-                        ))
-                        .with_children(|row| {
-                            row.spawn((Node {
-                                flex_direction: FlexDirection::Row,
-                                align_items: AlignItems::Center,
-                                column_gap: Val::Px(8.0),
-                                ..default()
-                            },))
-                                .with_children(|left| {
-                                    left.spawn((
-                                        Node {
-                                            width: Val::Px(10.0),
-                                            height: Val::Px(10.0),
-                                            border_radius: BorderRadius::MAX,
-                                            ..default()
-                                        },
-                                        BackgroundColor(dot_color),
-                                    ));
-                                    left.spawn((
-                                        Text::new(format!("{}{}", s.name, badge_suffix)),
-                                        TextFont::from_font_size(12.5),
-                                        TextColor(if s.is_active {
-                                            GOLD_ACCENT
-                                        } else {
-                                            TEXT_PRIMARY
-                                        }),
-                                    ));
-                                });
-                            row.spawn((
-                                Text::new(s.score_label.clone()),
-                                TextFont::from_font_size(12.5),
-                                TextColor(TEXT_MUTED),
-                            ));
-                        });
-                    }
+                        }),
+                        BorderColor::all(if s.is_active {
+                            GOLD_ACCENT
+                        } else {
+                            Color::NONE
+                        }),
+                    ))
+                    .with_children(|row| {
+                        row.spawn((Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(8.0),
+                            ..default()
+                        },))
+                            .with_children(|left| {
+                                left.spawn((
+                                    Node {
+                                        width: Val::Px(10.0),
+                                        height: Val::Px(10.0),
+                                        border_radius: BorderRadius::MAX,
+                                        ..default()
+                                    },
+                                    BackgroundColor(dot_color),
+                                ));
+                                left.spawn((
+                                    Text::new(format!("{}{}", s.name, badge_suffix)),
+                                    TextFont::from_font_size(12.5),
+                                    TextColor(if s.is_active {
+                                        GOLD_ACCENT
+                                    } else {
+                                        TEXT_PRIMARY
+                                    }),
+                                ));
+                            });
+                        row.spawn((
+                            Text::new(s.score_label.clone()),
+                            TextFont::from_font_size(12.5),
+                            TextColor(TEXT_MUTED),
+                        ));
+                    });
                 }
-            });
-        }
+            }
+        });
     }
+}
 
-    // --- Podium / RoundEnd / GameOver overlay ---
+/// Synchronizes the round-end / game-over podium overlay and standings list.
+#[allow(clippy::type_complexity)]
+pub fn sync_tv_podium_ui(
+    mut commands: Commands,
+    tv_state: Res<LatestTvState>,
+    mut last_rev: Local<u64>,
+    mut round_nodes: ParamSet<(
+        Query<&mut Node, With<RoundOverlayRoot>>,
+        Query<&mut Text, With<RoundOverlayTitleText>>,
+        Query<&mut Text, With<RoundOverlaySubtitleText>>,
+        Query<&mut Node, With<RoundNextButton>>,
+    )>,
+    standings_q: Query<Entity, With<RoundStandingsContainer>>,
+) {
+    if *last_rev == tv_state.revision {
+        return;
+    }
+    *last_rev = tv_state.revision;
+
+    let Some(snapshot) = tv_state.snapshot.as_ref() else {
+        return;
+    };
+    let scene = snapshot.table_scene.as_ref();
     let show_podium = scene.is_some_and(|s| s.show_podium || s.match_over);
     if let Ok(mut n) = round_nodes.p0().single_mut() {
         n.display = if show_podium {
@@ -1285,93 +1375,98 @@ pub fn sync_tv_ui(
         };
     }
 
-    if show_podium && let Some(scene) = scene {
-        if let Ok(mut title) = round_nodes.p1().single_mut() {
-            title.0 = format_podium_title(scene);
-        }
-        if let Ok(mut subtitle) = round_nodes.p2().single_mut() {
-            subtitle.0 = scene
-                .banner_text
-                .clone()
-                .unwrap_or_else(|| scene.phase_label.clone());
-        }
-        if let Ok(mut next_wrap) = round_nodes.p3().single_mut() {
-            next_wrap.display = if scene.can_next_round {
-                Display::Flex
-            } else {
-                Display::None
-            };
-        }
+    if !show_podium {
+        return;
+    }
+    let Some(scene) = scene else {
+        return;
+    };
 
-        if let Ok(standings) = standings_q.single() {
-            commands.entity(standings).despawn_children();
-            commands.entity(standings).with_children(|list| {
-                for (rank, r) in scene.standings.iter().enumerate() {
-                    let av = r.avatar.clamped();
-                    let dot_color = Color::srgb_u8(av.rgb[0], av.rgb[1], av.rgb[2]);
-                    let badge = if r.badge.trim().is_empty() {
-                        String::new()
-                    } else {
-                        format!("  [{}]", r.badge)
-                    };
-                    let delta = if r.delta_label.trim().is_empty() {
-                        String::new()
-                    } else {
-                        format!("{}  |  ", r.delta_label)
-                    };
-                    let bg = if r.is_winner {
-                        Color::srgba(0.10, 0.28, 0.22, 0.92)
-                    } else {
-                        PANEL_BG
-                    };
-                    list.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            flex_direction: FlexDirection::Row,
-                            justify_content: JustifyContent::SpaceBetween,
-                            align_items: AlignItems::Center,
-                            padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
-                            border_radius: BorderRadius::px(8.0, 8.0, 8.0, 8.0),
-                            ..default()
-                        },
-                        BackgroundColor(bg),
-                    ))
-                    .with_children(|row| {
-                        row.spawn((Node {
-                            flex_direction: FlexDirection::Row,
-                            align_items: AlignItems::Center,
-                            column_gap: Val::Px(10.0),
-                            ..default()
-                        },))
-                            .with_children(|left| {
-                                left.spawn((
-                                    Node {
-                                        width: Val::Px(12.0),
-                                        height: Val::Px(12.0),
-                                        border_radius: BorderRadius::MAX,
-                                        ..default()
-                                    },
-                                    BackgroundColor(dot_color),
-                                ));
-                                left.spawn((
-                                    Text::new(format!("#{}  {}{badge}", rank + 1, r.name)),
-                                    TextFont::from_font_size(14.0),
-                                    TextColor(TEXT_PRIMARY),
-                                ));
-                            });
-                        row.spawn((
-                            Text::new(format!("{delta}{} pts", r.score)),
-                            TextFont::from_font_size(14.0),
-                            TextColor(if r.is_winner {
-                                CYAN_BORDER
-                            } else {
-                                GOLD_ACCENT
-                            }),
-                        ));
-                    });
-                }
-            });
-        }
+    if let Ok(mut title) = round_nodes.p1().single_mut() {
+        title.0 = format_podium_title(scene);
+    }
+    if let Ok(mut subtitle) = round_nodes.p2().single_mut() {
+        subtitle.0 = scene
+            .banner_text
+            .clone()
+            .unwrap_or_else(|| scene.phase_label.clone());
+    }
+    if let Ok(mut next_wrap) = round_nodes.p3().single_mut() {
+        next_wrap.display = if scene.can_next_round {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+
+    if let Ok(standings) = standings_q.single() {
+        commands.entity(standings).despawn_children();
+        commands.entity(standings).with_children(|list| {
+            for (rank, r) in scene.standings.iter().enumerate() {
+                let av = r.avatar.clamped();
+                let dot_color = Color::srgb_u8(av.rgb[0], av.rgb[1], av.rgb[2]);
+                let badge = if r.badge.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!("  [{}]", r.badge)
+                };
+                let delta = if r.delta_label.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!("{}  |  ", r.delta_label)
+                };
+                let bg = if r.is_winner {
+                    Color::srgba(0.10, 0.28, 0.22, 0.92)
+                } else {
+                    PANEL_BG
+                };
+                list.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        flex_direction: FlexDirection::Row,
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
+                        border_radius: BorderRadius::px(8.0, 8.0, 8.0, 8.0),
+                        ..default()
+                    },
+                    BackgroundColor(bg),
+                ))
+                .with_children(|row| {
+                    row.spawn((Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(10.0),
+                        ..default()
+                    },))
+                        .with_children(|left| {
+                            left.spawn((
+                                Node {
+                                    width: Val::Px(12.0),
+                                    height: Val::Px(12.0),
+                                    border_radius: BorderRadius::MAX,
+                                    ..default()
+                                },
+                                BackgroundColor(dot_color),
+                            ));
+                            left.spawn((
+                                Text::new(format!("#{}  {}{badge}", rank + 1, r.name)),
+                                TextFont::from_font_size(14.0),
+                                TextColor(TEXT_PRIMARY),
+                            ));
+                        });
+                    row.spawn((
+                        Text::new(format!("{delta}{} pts", r.score)),
+                        TextFont::from_font_size(14.0),
+                        TextColor(if r.is_winner {
+                            CYAN_BORDER
+                        } else {
+                            GOLD_ACCENT
+                        }),
+                    ));
+                });
+            }
+        });
     }
 }
 

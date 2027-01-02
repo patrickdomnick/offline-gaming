@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 function parseSemver(raw) {
   if (!raw) return null;
@@ -184,7 +186,9 @@ function runSelfTest() {
   process.exit(failed > 0 ? 1 : 0);
 }
 
-const isMain = import.meta.url === `file://${process.argv[1]}`;
+const isMain =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (isMain) {
   if (process.argv.includes("--self-test")) {
     runSelfTest();
