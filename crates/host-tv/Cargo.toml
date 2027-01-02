@@ -14,7 +14,6 @@ wayland = ["bevy/wayland"]
 
 [dependencies]
 platform-core.workspace = true
-game-cabo.workspace = true
 offline-gaming-server.workspace = true
 clap.workspace = true
 serde.workspace = true

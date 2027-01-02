@@ -4,7 +4,8 @@
 
 use platform_core::SfxCue;
 use std::cell::RefCell;
-use web_sys::{AudioContext, OscillatorType};
+use wasm_bindgen_futures::{JsFuture, spawn_local};
+use web_sys::{AudioContext, HtmlAudioElement, OscillatorType};
 
 thread_local! {
     static AUDIO_CTX: RefCell<Option<AudioContext>> = const { RefCell::new(None) };
@@ -62,11 +63,43 @@ fn play_tone(
     let _ = osc.stop_with_when(now + duration_s + 0.02);
 }
 
+/// Plays a pack SFX audio file if provided and valid (`/packs/...`), falling back to
+/// the built-in synthesized Web Audio cue on error or when absent.
+pub fn play_sfx_with_pack(cue: SfxCue, muted: bool, custom_url: Option<&str>) {
+    if muted {
+        return;
+    }
+    if let Some(url) = custom_url.filter(|u| u.starts_with("/packs/"))
+        && let Ok(audio) = HtmlAudioElement::new_with_src(url)
+    {
+        audio.set_volume(0.85);
+        match audio.play() {
+            Ok(promise) => {
+                spawn_local(async move {
+                    if JsFuture::from(promise).await.is_err() {
+                        play_synth_sfx(cue);
+                    }
+                });
+                return;
+            }
+            Err(_) => {
+                play_synth_sfx(cue);
+                return;
+            }
+        }
+    }
+    play_synth_sfx(cue);
+}
+
 /// Plays a synthesized studio cue if `muted` is false.
 pub fn play_sfx(cue: SfxCue, muted: bool) {
     if muted {
         return;
     }
+    play_synth_sfx(cue);
+}
+
+fn play_synth_sfx(cue: SfxCue) {
     with_ctx(|ctx| match cue {
         SfxCue::Join => {
             play_tone(ctx, 440.0, 440.0, 0.0, 0.11, 0.08, OscillatorType::Triangle);

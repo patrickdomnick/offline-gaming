@@ -3805,7 +3805,6 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "clap",
- "game-cabo",
  "offline-gaming-server",
  "platform-core",
  "qrcode",

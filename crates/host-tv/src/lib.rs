@@ -1,8 +1,9 @@
 //! Bevy 3D TV Host for Offline Gaming Arena.
 //!
-//! Embeds `offline-gaming-server` in-process, renders a vibrant PlayLink game-show
-//! studio scene with adaptive graphics tiers (`Low`, `Medium`, `High`, and optional
-//! `SolariPathTracing`), and displays a crisp lobby/HUD overlay with a pure-Rust QR texture.
+//! Embeds `offline-gaming-server` in-process, renders a vibrant data-driven PlayLink
+//! game-show studio scene driven by [`platform_core::TableSceneSpec`] with adaptive
+//! graphics tiers (`Low`, `Medium`, `High`, and optional `SolariPathTracing`), live
+//! Visual Pack theming/textures, and a game-agnostic lobby/HUD overlay with a pure-Rust QR texture.
 
 pub mod bridge;
 pub mod graphics;
@@ -18,7 +19,10 @@ use graphics::{
 };
 use offline_gaming_server::ThreadedServer;
 use qr::QrTextureCache;
-use scene::{animate_studio_entities, setup_studio_scene, sync_graphics_tier, sync_table_entities};
+use scene::{
+    CardMaterialCache, StudioThemeState, animate_studio_entities, setup_studio_scene,
+    sync_graphics_tier, sync_studio_theme, sync_table_entities,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -61,6 +65,7 @@ pub fn run_headless(server: ThreadedServer, graphics_pref: GraphicsPreference) {
     app.add_message::<SfxCueMessage>();
     app.insert_resource(ShutdownSignal(stop_flag));
     app.insert_resource(GraphicsSettings::new(graphics_pref));
+    app.init_resource::<StudioThemeState>();
     app.insert_resource(LatestTvState::from_snapshot(initial_snapshot));
     app.insert_resource(ServerBridge::new(server));
     app.add_systems(
@@ -68,6 +73,7 @@ pub fn run_headless(server: ThreadedServer, graphics_pref: GraphicsPreference) {
         (
             check_shutdown_signal,
             poll_server_state,
+            sync_studio_theme.after(poll_server_state),
             sync_table_entities.after(poll_server_state),
             handle_sfx_cues.after(poll_server_state),
         ),
@@ -94,7 +100,7 @@ pub fn run_windowed(server: ThreadedServer, graphics_pref: GraphicsPreference) {
     let default_plugins = DefaultPlugins
         .set(WindowPlugin {
             primary_window: Some(Window {
-                title: "Offline Gaming Arena — CABO".to_owned(),
+                title: "Offline Gaming Arena".to_owned(),
                 resolution: bevy::window::WindowResolution::new(1280, 720),
                 resizable: true,
                 ..default()
@@ -108,6 +114,8 @@ pub fn run_windowed(server: ThreadedServer, graphics_pref: GraphicsPreference) {
 
     app.add_message::<SfxCueMessage>();
     app.insert_resource(GraphicsSettings::new(graphics_pref));
+    app.init_resource::<StudioThemeState>();
+    app.init_resource::<CardMaterialCache>();
     app.insert_resource(LatestTvState::from_snapshot(initial_snapshot));
     app.insert_resource(ServerBridge::new(server));
     app.init_resource::<QrTextureCache>();
@@ -120,8 +128,11 @@ pub fn run_windowed(server: ThreadedServer, graphics_pref: GraphicsPreference) {
             handle_tv_shortcuts,
             sync_graphics_tier.after(handle_tv_shortcuts),
             poll_server_state,
+            sync_studio_theme.after(poll_server_state),
             sync_table_entities.after(poll_server_state),
-            animate_studio_entities.after(sync_table_entities),
+            animate_studio_entities
+                .after(sync_table_entities)
+                .after(sync_studio_theme),
             sync_tv_ui
                 .after(poll_server_state)
                 .after(sync_graphics_tier),

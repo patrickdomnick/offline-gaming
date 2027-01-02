@@ -1,13 +1,17 @@
-use crate::audio::play_sfx;
+use crate::audio::play_sfx_with_pack;
+use crate::packs::{find_active_pack, sfx_asset_url};
 use game_cabo::{CaboAction, CaboPlayerView, CaboTvView};
 use gloo_storage::{LocalStorage, Storage};
 use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
 use platform_core::{
     AvatarId, ClientMsg, EventEntry, GameDescriptor, PlayerId, PlayerInfo, RevealReason,
-    RoomSnapshot, RulePreset, ServerMsg, SessionToken, SfxCue,
+    RevealedCard, RoomSnapshot, RoomStatus, RulePreset, ServerMsg, SessionToken, SfxCue,
+    TvSnapshot, VisualPackSummary,
 };
+use serde::Serialize;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 pub const STORAGE_SESSION_TOKEN: &str = "offline_gaming_session_token";
 pub const STORAGE_PLAYER_NAME: &str = "offline_gaming_player_name";
@@ -25,9 +29,9 @@ pub enum ConnectionStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingReveal {
-    pub card_value: u8,
-    pub owner_id: PlayerId,
-    pub slot_index: usize,
+    pub title: String,
+    pub subtitle: String,
+    pub cards: Vec<RevealedCard>,
     pub reason: RevealReason,
 }
 
@@ -120,11 +124,16 @@ pub struct AppState {
     pub room: RwSignal<Option<RoomSnapshot>>,
     pub game_catalog: RwSignal<Vec<GameDescriptor>>,
     pub presets: RwSignal<Vec<RulePreset>>,
+    pub visual_packs: RwSignal<Vec<VisualPackSummary>>,
+    pub active_packs: RwSignal<BTreeMap<String, String>>,
+    pub tv_active_pack: RwSignal<Option<String>>,
+    pub active_game_state: RwSignal<Option<(String, serde_json::Value)>>,
     pub cabo_player_view: RwSignal<Option<CaboPlayerView>>,
     pub cabo_tv_view: RwSignal<Option<CaboTvView>>,
     pub private_reveal: RwSignal<Option<PendingReveal>>,
     pub events: RwSignal<Vec<EventEntry>>,
     pub last_error: RwSignal<Option<String>>,
+    pub pack_status: RwSignal<Option<(bool, String)>>,
     pub muted: RwSignal<bool>,
     pub draft_name: RwSignal<String>,
     pub draft_avatar: RwSignal<AvatarId>,
@@ -175,11 +184,16 @@ impl AppState {
             room: RwSignal::new(None),
             game_catalog: RwSignal::new(Vec::new()),
             presets: RwSignal::new(Vec::new()),
+            visual_packs: RwSignal::new(Vec::new()),
+            active_packs: RwSignal::new(BTreeMap::new()),
+            tv_active_pack: RwSignal::new(None),
+            active_game_state: RwSignal::new(None),
             cabo_player_view: RwSignal::new(None),
             cabo_tv_view: RwSignal::new(None),
             private_reveal: RwSignal::new(None),
             events: RwSignal::new(Vec::new()),
             last_error: RwSignal::new(None),
+            pack_status: RwSignal::new(None),
             muted: RwSignal::new(initial_muted),
             draft_name: RwSignal::new(initial_name),
             draft_avatar: RwSignal::new(initial_avatar),
@@ -190,10 +204,68 @@ impl AppState {
         send_client_msg(msg);
     }
 
-    pub fn send_cabo_action(&self, action: CaboAction) {
+    pub fn send_game_action<T: Serialize>(&self, action: &T) {
         if let Ok(value) = serde_json::to_value(action) {
             self.send(ClientMsg::GameAction { action: value });
         }
+    }
+
+    pub fn send_cabo_action(&self, action: CaboAction) {
+        self.send_game_action(&action);
+    }
+
+    pub fn send_select_visual_pack(&self, game_id: String, pack_id: Option<String>) {
+        self.send(ClientMsg::SelectVisualPack { game_id, pack_id });
+    }
+
+    pub fn send_reload_visual_packs(&self) {
+        self.send(ClientMsg::ReloadVisualPacks);
+    }
+
+    pub fn play_cue(&self, cue: SfxCue) {
+        let muted = self.muted.get_untracked();
+        if muted {
+            return;
+        }
+        let custom_url = self.active_pack_sfx_url_untracked(cue);
+        play_sfx_with_pack(cue, false, custom_url.as_deref());
+    }
+
+    pub fn active_pack(&self) -> Option<VisualPackSummary> {
+        let game_id = self.room.get()?.selected_game_id;
+        let packs = self.visual_packs.get();
+        if self.is_tv_route
+            && let Some(pid) = self.tv_active_pack.get()
+            && let Some(found) = packs.iter().find(|p| p.id == pid)
+        {
+            return Some(found.clone());
+        }
+        let map = self.active_packs.get();
+        find_active_pack(&game_id, &map, &packs).cloned()
+    }
+
+    pub fn active_pack_untracked(&self) -> Option<VisualPackSummary> {
+        let game_id = self.room.get_untracked()?.selected_game_id;
+        let packs = self.visual_packs.get_untracked();
+        if self.is_tv_route
+            && let Some(pid) = self.tv_active_pack.get_untracked()
+            && let Some(found) = packs.iter().find(|p| p.id == pid)
+        {
+            return Some(found.clone());
+        }
+        let map = self.active_packs.get_untracked();
+        find_active_pack(&game_id, &map, &packs).cloned()
+    }
+
+    pub fn active_pack_for(&self, game_id: &str) -> Option<VisualPackSummary> {
+        let map = self.active_packs.get();
+        let packs = self.visual_packs.get();
+        find_active_pack(game_id, &map, &packs).cloned()
+    }
+
+    pub fn active_pack_sfx_url_untracked(&self, cue: SfxCue) -> Option<String> {
+        let pack = self.active_pack_untracked();
+        sfx_asset_url(pack.as_ref(), cue.as_key())
     }
 
     pub fn join_as_player(&self, name: String, avatar: AvatarId) {
@@ -212,7 +284,7 @@ impl AppState {
             as_tv: false,
         };
         self.pending_join.set(Some(profile));
-        play_sfx(SfxCue::ButtonTap, self.muted.get_untracked());
+        self.play_cue(SfxCue::ButtonTap);
         self.send(ClientMsg::Join {
             name: trimmed,
             avatar,
@@ -242,7 +314,7 @@ impl AppState {
         self.muted.set(next);
         store_muted(next);
         if !next {
-            play_sfx(SfxCue::ButtonTap, false);
+            self.play_cue(SfxCue::ButtonTap);
         }
     }
 
@@ -257,6 +329,53 @@ impl AppState {
         });
     }
 
+    fn sync_room_packs(&self, room: &RoomSnapshot) {
+        self.active_packs.set(room.active_packs.clone());
+        self.tv_active_pack
+            .set(room.active_packs.get(&room.selected_game_id).cloned());
+    }
+
+    fn clear_game_views(&self) {
+        self.active_game_state.set(None);
+        self.cabo_player_view.set(None);
+        self.cabo_tv_view.set(None);
+        self.private_reveal.set(None);
+    }
+
+    pub fn apply_game_state(&self, game_id: String, view: serde_json::Value) {
+        if game_id == game_cabo::GAME_ID {
+            if self.is_tv_route {
+                if let Ok(tv_view) = serde_json::from_value::<CaboTvView>(view.clone()) {
+                    self.cabo_tv_view.set(Some(tv_view));
+                }
+            } else if let Ok(player_view) = serde_json::from_value::<CaboPlayerView>(view.clone()) {
+                self.cabo_player_view.set(Some(player_view));
+            }
+        }
+        self.active_game_state.set(Some((game_id, view)));
+    }
+
+    #[allow(dead_code)]
+    pub fn handle_tv_snapshot(&self, snap: TvSnapshot) {
+        let game_id = snap.room.selected_game_id.clone();
+        self.host_urls.set(snap.host_urls);
+        self.mdns_url.set(snap.mdns_url);
+        self.qr_svg.set(snap.qr_svg);
+        self.game_catalog.set(snap.game_catalog);
+        self.presets.set(snap.presets);
+        self.visual_packs.set(snap.visual_packs);
+        self.active_packs.set(snap.room.active_packs.clone());
+        self.tv_active_pack.set(snap.active_pack.map(|p| p.id));
+        self.events.set(snap.recent_events);
+        let status = snap.room.status;
+        self.room.set(Some(snap.room));
+        if status == RoomStatus::Lobby {
+            self.clear_game_views();
+        } else if let Some(view) = snap.active_game_view {
+            self.apply_game_state(game_id, view);
+        }
+    }
+
     pub fn handle_server_msg(&self, msg: ServerMsg) {
         match msg {
             ServerMsg::Welcome {
@@ -269,6 +388,7 @@ impl AppState {
                 room,
                 game_catalog,
                 presets,
+                visual_packs,
             } => {
                 if let Some(tok) = session_token.clone() {
                     if !is_tv {
@@ -294,51 +414,49 @@ impl AppState {
                 self.qr_svg.set(qr_svg);
                 self.game_catalog.set(game_catalog);
                 self.presets.set(presets);
+                self.visual_packs.set(visual_packs);
+                self.sync_room_packs(&room);
                 self.room.set(Some(room));
                 self.joined.set(true);
                 self.last_error.set(None);
             }
-            ServerMsg::RoomUpdated { room, presets } => {
+            ServerMsg::RoomUpdated {
+                room,
+                presets,
+                visual_packs,
+            } => {
                 let status = room.status;
+                self.visual_packs.set(visual_packs);
+                self.sync_room_packs(&room);
                 self.room.set(Some(room));
                 self.presets.set(presets);
-                if status == platform_core::RoomStatus::Lobby {
-                    self.cabo_player_view.set(None);
-                    self.cabo_tv_view.set(None);
-                    self.private_reveal.set(None);
+                if status == RoomStatus::Lobby {
+                    self.clear_game_views();
                 }
             }
             ServerMsg::GameState { game_id, view } => {
-                if game_id == game_cabo::GAME_ID {
-                    if self.is_tv_route {
-                        if let Ok(tv_view) = serde_json::from_value::<CaboTvView>(view) {
-                            self.cabo_tv_view.set(Some(tv_view));
-                        }
-                    } else if let Ok(player_view) = serde_json::from_value::<CaboPlayerView>(view) {
-                        self.cabo_player_view.set(Some(player_view));
-                    }
-                }
+                self.apply_game_state(game_id, view);
             }
             ServerMsg::PrivateReveal {
-                card_value,
-                owner_id,
-                slot_index,
+                title,
+                subtitle,
+                cards,
                 reason,
             } => {
                 self.private_reveal.set(Some(PendingReveal {
-                    card_value,
-                    owner_id,
-                    slot_index,
+                    title,
+                    subtitle,
+                    cards,
                     reason,
                 }));
-                play_sfx(SfxCue::CardFlip, self.muted.get_untracked());
+                self.play_cue(SfxCue::CardFlip);
             }
             ServerMsg::EventFeed {
                 event_id,
                 summary,
                 sfx,
             } => {
-                play_sfx(sfx, self.muted.get_untracked());
+                self.play_cue(sfx);
                 self.events.update(|list| {
                     list.insert(
                         0,
@@ -364,7 +482,7 @@ impl AppState {
                     self.session_token.set(None);
                     self.pending_join.set(None);
                 }
-                play_sfx(SfxCue::Penalty, self.muted.get_untracked());
+                self.play_cue(SfxCue::Penalty);
                 self.flash_error(message);
             }
             ServerMsg::Pong => {}

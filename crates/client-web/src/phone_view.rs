@@ -1,14 +1,15 @@
 use crate::audio::play_sfx;
 use crate::components::{
     AvatarChip, CardBack, CardFace, ConnectionBadge, EventTicker, MuteButton, OfflineWifiTip,
-    RoundSummaryCard, RuleEditor, RulesSummaryChips, ScoreboardList, ability_hint, ability_name,
+    PrivateRevealModal, RoundSummaryCard, RuleEditor, RulesSummaryChips, ScoreboardList,
+    VisualPackManager, ability_hint, ability_name,
 };
-use crate::state::{AppState, PendingReveal, clear_stored_token};
+use crate::games::render_game_phone;
+use crate::packs::{apply_pack_theme, has_custom_title, localized_title};
+use crate::state::{AppState, clear_stored_token};
 use game_cabo::{CaboAction, CaboPhase, CardAbility, TurnStage, card_ability};
 use leptos::prelude::*;
-use platform_core::{
-    AVATAR_CATALOG, AvatarId, ClientMsg, PlayerId, RevealReason, RoomStatus, SfxCue,
-};
+use platform_core::{AVATAR_CATALOG, AvatarId, ClientMsg, PlayerId, RoomStatus, SfxCue};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PhoneMode {
@@ -21,6 +22,13 @@ enum PhoneMode {
 #[component]
 pub fn PhoneView() -> impl IntoView {
     let state = expect_context::<AppState>();
+
+    // Apply active Visual Pack theme reactively whenever selected game or installed packs change.
+    Effect::new(move |_| {
+        let pack = state.active_pack();
+        apply_pack_theme(pack.as_ref());
+    });
+
     let mode = Memo::new(move |_| {
         if !state.joined.get() {
             return PhoneMode::Join;
@@ -31,7 +39,17 @@ pub fn PhoneView() -> impl IntoView {
         match room.status {
             RoomStatus::Lobby => PhoneMode::Lobby,
             RoomStatus::Playing | RoomStatus::GameOver => {
-                if state.cabo_player_view.get().is_some() {
+                if room.selected_game_id == game_cabo::GAME_ID {
+                    if state.cabo_player_view.get().is_some() {
+                        PhoneMode::Table
+                    } else {
+                        PhoneMode::LoadingTable
+                    }
+                } else if state
+                    .active_game_state
+                    .get()
+                    .is_some_and(|(gid, _)| gid == room.selected_game_id)
+                {
                     PhoneMode::Table
                 } else {
                     PhoneMode::LoadingTable
@@ -57,7 +75,30 @@ pub fn PhoneView() -> impl IntoView {
             {move || match mode.get() {
                 PhoneMode::Join => view! { <JoinScreen /> }.into_any(),
                 PhoneMode::Lobby => view! { <LobbyScreen /> }.into_any(),
-                PhoneMode::Table => view! { <CaboTableView /> }.into_any(),
+                PhoneMode::Table => view! {
+                    {move || {
+                        let selected_id = state
+                            .room
+                            .get()
+                            .map(|r| r.selected_game_id)
+                            .unwrap_or_else(|| game_cabo::GAME_ID.to_owned());
+                        if selected_id == game_cabo::GAME_ID {
+                            view! { <CaboTableView /> }.into_any()
+                        } else if let Some((gid, view_json)) = state.active_game_state.get()
+                            && gid == selected_id
+                        {
+                            render_game_phone(state, &gid, view_json)
+                        } else {
+                            view! {
+                                <div class="panel-card loading-panel">
+                                    <div class="hero-kicker">"OFFLINE ARENA"</div>
+                                    <h2>"Setting up table…"</h2>
+                                    <ConnectionBadge />
+                                </div>
+                            }.into_any()
+                        }
+                    }}
+                }.into_any(),
                 PhoneMode::LoadingTable => view! {
                     <div class="panel-card loading-panel">
                         <div class="hero-kicker">"OFFLINE ARENA"</div>
@@ -97,7 +138,7 @@ fn JoinScreen() -> impl IntoView {
             <div class="studio-hero">
                 <div class="hero-kicker">"LOCAL PARTY STUDIO"</div>
                 <h1 class="hero-title">"OFFLINE ARENA"</h1>
-                <div class="hero-pill">"CABO · 2ND EDITION"</div>
+                <div class="hero-pill">"8 PARTY GAMES · 100% OFFLINE"</div>
             </div>
 
             {move || reconnecting().then(|| view! {
@@ -178,9 +219,17 @@ fn LobbyScreen() -> impl IntoView {
 
     let rules_signal =
         Signal::derive(move || state.room.get().map(|r| r.active_rules).unwrap_or_default());
+    let selected_game_id = Signal::derive(move || {
+        state
+            .room
+            .get()
+            .map(|r| r.selected_game_id)
+            .unwrap_or_else(|| game_cabo::GAME_ID.to_owned())
+    });
     let active_descriptor = Memo::new(move |_| state.active_game_descriptor());
     let min_players = move || active_descriptor.get().map(|d| d.min_players).unwrap_or(2);
     let max_players = move || active_descriptor.get().map(|d| d.max_players).unwrap_or(4);
+    let max_seats = move || state.room.get().map(|r| r.max_seats).unwrap_or(8);
     let player_count = move || state.room.get().map(|r| r.players.len()).unwrap_or(0);
     let can_start = move || player_count() >= min_players() && player_count() <= max_players();
     let room_code = move || {
@@ -191,6 +240,18 @@ fn LobbyScreen() -> impl IntoView {
             .unwrap_or_default()
     };
     let active_preset_id = move || state.room.get().and_then(|r| r.active_preset_id);
+    let active_game_title = move || {
+        let gid = selected_game_id.get();
+        let fallback = active_descriptor
+            .get()
+            .map(|d| d.name)
+            .unwrap_or_else(|| "CABO (2nd Edition)".to_owned());
+        let pack = state.active_pack_for(&gid);
+        (
+            localized_title(pack.as_ref(), &fallback),
+            has_custom_title(pack.as_ref()),
+        )
+    };
 
     view! {
         <section class="lobby-screen">
@@ -213,13 +274,16 @@ fn LobbyScreen() -> impl IntoView {
 
             <div class="panel-card">
                 <div class="section-head">
-                    <h2>{move || format!("Players ({}/{})", player_count(), max_players())}</h2>
+                    <h2>{move || format!("Players ({}/{})", player_count(), max_seats())}</h2>
                     <button
                         type="button"
                         class="btn btn-ghost btn-xs"
                         data-testid="toggle-profile-btn"
                         on:click=move |_| show_profile_edit.update(|v| *v = !*v)
                     >"Edit Me"</button>
+                </div>
+                <div class="room-cap-note">
+                    {move || format!("Selected game supports {}–{} players.", min_players(), max_players())}
                 </div>
 
                 {move || show_profile_edit.get().then(|| view! {
@@ -339,8 +403,8 @@ fn LobbyScreen() -> impl IntoView {
                 {move || {
                     let specs = state.room.get().map(|r| r.spectators).unwrap_or_default();
                     (!specs.is_empty()).then(|| view! {
-                        <div class="spectator-strip">
-                            <span class="spec-label">"Spectators: "</span>
+                        <div class="spectator-strip" data-testid="lobby-spectators-list">
+                            <span class="spec-label">{format!("Spectators ({}): ", specs.len())}</span>
                             {specs.into_iter().map(|s| s.name).collect::<Vec<_>>().join(", ")}
                         </div>
                     })
@@ -370,28 +434,47 @@ fn LobbyScreen() -> impl IntoView {
                     <div class="host-panel">
                         <div class="panel-card">
                             <div class="section-head">
-                                <h2>"Select Game"</h2>
+                                <h2>"Select Game (8 Ready)"</h2>
                             </div>
-                            <div class="game-selector-grid">
-                                <button
-                                    type="button"
-                                    class="game-tile active"
-                                    data-testid="game-card-cabo"
-                                    on:click=move |_| state.send(ClientMsg::SelectGame {
-                                        game_id: game_cabo::GAME_ID.to_owned(),
-                                    })
-                                >
-                                    <div class="game-tile-tag">"READY · 2–4 PLAYERS"</div>
-                                    <div class="game-tile-name">"CABO (2nd Edition)"</div>
-                                    <div class="game-tile-desc">"Peek, spy, swap & bluff for the lowest hand."</div>
-                                </button>
-                                <div class="game-tile teaser" aria-disabled="true">
-                                    <div class="game-tile-tag">"COMING SOON"</div>
-                                    <div class="game-tile-name">"Studio Trivia"</div>
-                                    <div class="game-tile-desc">"More party modules plug straight in."</div>
-                                </div>
+                            <div class="game-selector-grid" data-testid="game-selector-grid">
+                                {move || {
+                                    let current_gid = selected_game_id.get();
+                                    state.game_catalog.get().into_iter().map(|desc| {
+                                        let gid = desc.id.clone();
+                                        let gid_send = gid.clone();
+                                        let is_active = gid == current_gid;
+                                        let test_id = format!("game-select-{gid}");
+                                        let pack = state.active_pack_for(&gid);
+                                        let title = localized_title(pack.as_ref(), &desc.name);
+                                        let has_custom = has_custom_title(pack.as_ref());
+                                        let cls = if is_active { "game-tile active" } else { "game-tile" };
+                                        let cap = format!("{}–{} PLAYERS", desc.min_players, desc.max_players);
+                                        view! {
+                                            <button
+                                                type="button"
+                                                class=cls
+                                                data-testid=test_id
+                                                on:click=move |_| {
+                                                    state.play_cue(SfxCue::ButtonTap);
+                                                    state.send(ClientMsg::SelectGame {
+                                                        game_id: gid_send.clone(),
+                                                    });
+                                                }
+                                            >
+                                                <div class="game-tile-tag">{cap}</div>
+                                                <div
+                                                    class="game-tile-name"
+                                                    data-testid=if is_active && has_custom { Some("pack-custom-title") } else { None }
+                                                >{title}</div>
+                                                <div class="game-tile-desc">{desc.tagline}</div>
+                                            </button>
+                                        }
+                                    }).collect_view()
+                                }}
                             </div>
                         </div>
+
+                        <VisualPackManager selected_game_id=selected_game_id />
 
                         <div class="panel-card">
                             <div class="section-head">
@@ -514,7 +597,9 @@ fn LobbyScreen() -> impl IntoView {
                 view! {
                     <div class="panel-card waiting-card">
                         <div class="waiting-eyebrow">"UP NEXT"</div>
-                        <h2>"CABO (2nd Edition)"</h2>
+                        <h2 data-testid=move || if active_game_title().1 { Some("pack-custom-title") } else { None }>
+                            {move || active_game_title().0}
+                        </h2>
                         {move || view! { <RulesSummaryChips rules=rules_signal.get() /> }}
                         <p class="waiting-note">"Waiting for the Host to start the match…"</p>
                     </div>
@@ -650,6 +735,14 @@ fn CaboTableView() -> impl IntoView {
                     <header class="phone-header table-header">
                         <div class="header-left-group">
                             <span class="round-chip">{format!("R{}", view.round_number)}</span>
+                            {move || {
+                                let pack = state.active_pack_for(game_cabo::GAME_ID);
+                                has_custom_title(pack.as_ref()).then(|| view! {
+                                    <span class="mini-game-title" data-testid="pack-custom-title">
+                                        {localized_title(pack.as_ref(), "CABO")}
+                                    </span>
+                                })
+                            }}
                             <span class=turn_class data-testid="turn-indicator">{turn_label}</span>
                         </div>
                         <div class="header-actions">
@@ -1121,99 +1214,5 @@ fn CaboTableView() -> impl IntoView {
                 </section>
             }.into_any()
         }}
-    }
-}
-
-#[component]
-fn PrivateRevealModal(reveal: PendingReveal) -> impl IntoView {
-    let state = expect_context::<AppState>();
-    let holding = RwSignal::new(false);
-
-    let owner_label = {
-        let my_id = state.player_id.get_untracked();
-        if my_id.as_ref() == Some(&reveal.owner_id) {
-            format!("Your Card #{}", reveal.slot_index + 1)
-        } else {
-            let name = state
-                .cabo_player_view
-                .get_untracked()
-                .and_then(|v| {
-                    v.players
-                        .into_iter()
-                        .find(|p| p.id == reveal.owner_id)
-                        .map(|p| p.name)
-                })
-                .unwrap_or_else(|| "Opponent".to_owned());
-            format!("{name}'s Card #{}", reveal.slot_index + 1)
-        }
-    };
-
-    let reason_tag = match reveal.reason {
-        RevealReason::InitialPeek => "INITIAL PEEK",
-        RevealReason::PeekOwn => "PEEK ABILITY",
-        RevealReason::SpyOther => "SPY ABILITY",
-    };
-
-    let card_value = reveal.card_value;
-
-    view! {
-        <div class="reveal-backdrop" role="dialog" aria-modal="true" data-testid="private-reveal-modal">
-            <div class="reveal-card-box">
-                <div class="reveal-eyebrow">{reason_tag}</div>
-                <h2 class="reveal-title">{owner_label}</h2>
-                <p class="reveal-sub">"Keep it secret! Hold below to peek — releasing hides it immediately."</p>
-
-                <div class="reveal-stage">
-                    {move || if holding.get() {
-                        view! {
-                            <div data-testid="revealed-card-value">
-                                <CardFace value=card_value extra_class="card-lg reveal-pop" />
-                            </div>
-                        }.into_any()
-                    } else {
-                        view! {
-                            <div class="reveal-hidden-cover">
-                                <CardBack extra_class="card-lg" />
-                                <span class="reveal-shield-label">"HIDDEN"</span>
-                            </div>
-                        }.into_any()
-                    }}
-                </div>
-
-                <button
-                    type="button"
-                    class=move || if holding.get() { "btn btn-hold holding" } else { "btn btn-hold" }
-                    data-testid="hold-to-reveal-btn"
-                    on:pointerdown=move |_| holding.set(true)
-                    on:pointerup=move |_| holding.set(false)
-                    on:pointerleave=move |_| holding.set(false)
-                    on:pointercancel=move |_| holding.set(false)
-                    on:keydown=move |ev| {
-                        let key = ev.key();
-                        if key == " " || key == "Enter" {
-                            holding.set(true);
-                        }
-                    }
-                    on:keyup=move |ev| {
-                        let key = ev.key();
-                        if key == " " || key == "Enter" {
-                            holding.set(false);
-                        }
-                    }
-                >
-                    {move || if holding.get() { "SHOWING — RELEASE TO HIDE" } else { "HOLD TO REVEAL" }}
-                </button>
-
-                <button
-                    type="button"
-                    class="btn btn-secondary btn-md action-full"
-                    data-testid="dismiss-reveal-btn"
-                    on:click=move |_| {
-                        holding.set(false);
-                        state.private_reveal.set(None);
-                    }
-                >"Got It (Hide)"</button>
-            </div>
-        </div>
     }
 }

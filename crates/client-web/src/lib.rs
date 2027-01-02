@@ -2,6 +2,8 @@
 
 mod audio;
 mod components;
+mod games;
+mod packs;
 mod phone_view;
 mod state;
 mod tv_view;

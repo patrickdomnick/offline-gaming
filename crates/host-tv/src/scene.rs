@@ -1,20 +1,51 @@
-use crate::bridge::LatestTvState;
+use crate::bridge::{LatestTvState, ServerBridge};
 use crate::graphics::{GraphicsSettings, GraphicsTier, apply_camera_tier};
-use bevy::image::{Image, ImageSampler};
+use bevy::asset::RenderAssetUsages;
+use bevy::image::{CompressedImageFormats, Image, ImageFormat, ImageSampler, ImageType};
 use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use game_cabo::{CaboPhase, CaboTvView};
-use platform_core::{AvatarId, PlayerId, TvSnapshot};
+use platform_core::{
+    AvatarId, PlayerId, SceneCard, SeatCardLayout, TableSceneSpec, TvSnapshot, VisualPackSummary,
+};
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 pub const TABLE_SURFACE_Y: f32 = 0.65;
-pub const TABLE_RADIUS: f32 = 3.35;
-pub const AVATAR_RING_RADIUS: f32 = 4.35;
+pub const TABLE_RADIUS_X: f32 = 5.40;
+pub const TABLE_RADIUS_Z: f32 = 4.20;
+pub const AVATAR_RING_RADIUS_X: f32 = 6.25;
+pub const AVATAR_RING_RADIUS_Z: f32 = 5.05;
+pub const CARD_RING_RADIUS_X: f32 = 3.70;
+pub const CARD_RING_RADIUS_Z: f32 = 2.85;
 pub const CARD_WIDTH: f32 = 0.44;
 pub const CARD_HEIGHT: f32 = 0.024;
 pub const CARD_LENGTH: f32 = 0.64;
+
+pub const DEFAULT_TABLE_FELT_COLOR: Color = Color::srgb(0.11, 0.10, 0.26);
+pub const DEFAULT_SPOTLIGHT_COLOR: Color = Color::srgb(1.0, 0.92, 0.72);
+pub const DEFAULT_KEY_LIGHT_COLOR: Color = Color::srgb(1.0, 0.94, 0.86);
+const HIGHLIGHT_PULSE_COLOR: Color = Color::srgb(1.0, 0.42, 0.30);
+
+/// Pure geometric pose of a player seat around the elliptical studio table.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SeatPose {
+    pub seat_index: usize,
+    pub angle: f32,
+    pub anchor_pos: Vec3,
+    pub card_anchor_pos: Vec3,
+    pub forward: Vec3,
+    pub right: Vec3,
+    pub yaw: f32,
+}
+
+/// Pure geometric transform for one placed card on the 3D table.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CardPlacement {
+    pub position: Vec3,
+    pub rotation: Quat,
+    pub scale: Vec3,
+}
 
 /// Logical ECS component representing a player seat totem around the studio table.
 /// Always spawned in both 3D TV mode and headless `MinimalPlugins` tests.
@@ -22,12 +53,15 @@ pub const CARD_LENGTH: f32 = 0.64;
 pub struct SeatAvatarEntity {
     pub player_id: PlayerId,
     pub seat_index: usize,
+    pub name: String,
     pub avatar_id: AvatarId,
     pub is_active: bool,
-    pub called_cabo: bool,
+    pub is_highlighted: bool,
+    pub status_badge: Option<String>,
     pub is_bot: bool,
     pub connected: bool,
     pub anchor_pos: Vec3,
+    pub yaw: f32,
 }
 
 /// Which zone a logical table card occupies.
@@ -35,23 +69,161 @@ pub struct SeatAvatarEntity {
 pub enum CardZone {
     DrawDeck,
     DiscardPile,
+    CenterCard {
+        index: usize,
+    },
     PlayerSlot {
         seat_index: usize,
         slot_index: usize,
     },
 }
 
-/// Logical ECS component representing a card stack or player slot card on the table.
+/// Logical ECS component representing a card stack, center card, or player slot card on the table.
 /// Always spawned in both 3D TV mode and headless `MinimalPlugins` tests.
 #[derive(Component, Debug, Clone)]
 pub struct TableCardEntity {
     pub zone: CardZone,
     pub owner_id: Option<PlayerId>,
+    pub card_key: String,
+    pub label: String,
+    pub sublabel: Option<String>,
+    pub accent_hex: String,
     pub face_up: bool,
-    pub value: Option<u8>,
     pub target_pos: Vec3,
     pub target_rot: Quat,
+    pub target_scale: Vec3,
     pub stack_count: usize,
+}
+
+/// Cache key identifying a resolved card face or card back material for the active pack.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CardMaterialKey {
+    pub pack_id: Option<String>,
+    pub card_key: String,
+    pub face_up: bool,
+}
+
+/// Caches Bevy texture and PBR material handles for Visual Pack PNG assets and procedural fallbacks.
+#[derive(Resource, Default)]
+pub struct CardMaterialCache {
+    pub active_pack_id: Option<String>,
+    pub materials: HashMap<CardMaterialKey, Handle<StandardMaterial>>,
+    pub images: HashMap<CardMaterialKey, Handle<Image>>,
+}
+
+impl CardMaterialCache {
+    /// Synchronizes the cache with the active pack ID. Clears cached handles whenever the pack changes.
+    /// Returns `true` if the active pack changed and callers should refresh card materials.
+    pub fn sync_active_pack(&mut self, pack_id: Option<&str>) -> bool {
+        if self.active_pack_id.as_deref() == pack_id {
+            return false;
+        }
+        self.materials.clear();
+        self.images.clear();
+        self.active_pack_id = pack_id.map(str::to_owned);
+        true
+    }
+
+    pub fn len(&self) -> usize {
+        self.materials.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.materials.is_empty()
+    }
+
+    /// Returns a cached material handle or builds one from the active Visual Pack PNG (via `load_bytes`)
+    /// or a procedural fallback texture. Returns `(handle, was_cache_hit)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn get_or_insert_material<F>(
+        &mut self,
+        active_pack: Option<&VisualPackSummary>,
+        card_key: &str,
+        face_up: bool,
+        label: &str,
+        sublabel: Option<&str>,
+        accent_hex: &str,
+        images: &mut Assets<Image>,
+        materials: &mut Assets<StandardMaterial>,
+        load_bytes: F,
+    ) -> (Handle<StandardMaterial>, bool)
+    where
+        F: FnOnce(&str, &str) -> Option<Vec<u8>>,
+    {
+        let pack_id = active_pack.map(|p| p.id.clone());
+        let key = CardMaterialKey {
+            pack_id,
+            card_key: card_key.to_owned(),
+            face_up,
+        };
+
+        if let Some(existing) = self.materials.get(&key) {
+            return (existing.clone(), true);
+        }
+
+        // Try loading a PNG texture override from the active Visual Pack.
+        let decoded_pack_image = active_pack.and_then(|pack| {
+            let rel_path = pack_card_rel_path(pack, card_key)?;
+            let bytes = load_bytes(&pack.id, &rel_path)?;
+            let img = decode_pack_png(&bytes);
+            if img.is_none() {
+                tracing::warn!(
+                    pack_id = %pack.id,
+                    card_key,
+                    rel_path = %rel_path,
+                    "Failed to decode Visual Pack PNG asset; falling back to procedural card material"
+                );
+            }
+            img
+        });
+
+        let is_pack_texture = decoded_pack_image.is_some();
+        let image = decoded_pack_image.unwrap_or_else(|| {
+            if face_up {
+                build_procedural_face_image(label, sublabel, accent_hex)
+            } else {
+                build_card_back_image(accent_hex)
+            }
+        });
+
+        let img_handle = images.add(image);
+        let mat_handle = materials.add(StandardMaterial {
+            base_color_texture: Some(img_handle.clone()),
+            perceptual_roughness: if is_pack_texture { 0.34 } else { 0.36 },
+            metallic: if face_up { 0.05 } else { 0.16 },
+            ..default()
+        });
+
+        self.images.insert(key.clone(), img_handle);
+        self.materials.insert(key, mat_handle.clone());
+        (mat_handle, false)
+    }
+}
+
+/// Resolved studio colors derived from the active Visual Pack's `theme.json`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResolvedStudioTheme {
+    pub table_felt: Color,
+    pub spotlight_tint: Color,
+    pub key_light_tint: Color,
+}
+
+impl Default for ResolvedStudioTheme {
+    fn default() -> Self {
+        Self {
+            table_felt: DEFAULT_TABLE_FELT_COLOR,
+            spotlight_tint: DEFAULT_SPOTLIGHT_COLOR,
+            key_light_tint: DEFAULT_KEY_LIGHT_COLOR,
+        }
+    }
+}
+
+/// Tracks the currently applied studio theme so live pack switches and resets update cleanly.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct StudioThemeState {
+    pub active_pack_id: Option<String>,
+    pub resolved: ResolvedStudioTheme,
+    pub last_rev: u64,
 }
 
 #[derive(Component)]
@@ -71,6 +243,9 @@ pub struct ActiveSeatSpotlight {
 }
 
 #[derive(Component)]
+pub struct TableFeltMarker;
+
+#[derive(Component)]
 pub struct AvatarHaloMarker;
 
 #[derive(Component)]
@@ -84,6 +259,9 @@ pub struct AvatarPedestalRingMarker;
 
 #[derive(Component)]
 pub struct CardFaceCapMarker;
+
+#[derive(Component)]
+pub struct CardBackCapMarker;
 
 #[derive(Component)]
 pub struct CardVisualSlabMarker;
@@ -104,7 +282,7 @@ pub struct StudioAssets {
     pub card_edge_mat: Handle<StandardMaterial>,
     pub card_back_mat: Handle<StandardMaterial>,
     pub card_unknown_face_mat: Handle<StandardMaterial>,
-    pub card_face_mats: [Handle<StandardMaterial>; 14],
+    pub table_felt_mat: Handle<StandardMaterial>,
     pub dark_chrome_mat: Handle<StandardMaterial>,
     pub bot_visor_mat: Handle<StandardMaterial>,
     pub halo_active_mat: Handle<StandardMaterial>,
@@ -112,7 +290,104 @@ pub struct StudioAssets {
     pub beacon_mat: Handle<StandardMaterial>,
 }
 
-/// Spawns the PlayLink game-show studio stage, lighting rig, camera, and procedural card textures.
+/// Decodes raw PNG bytes into a Bevy [`Image`] suitable for 3D card faces/backs.
+/// Returns `None` gracefully on empty or invalid bytes.
+pub fn decode_pack_png(bytes: &[u8]) -> Option<Image> {
+    if bytes.is_empty() {
+        return None;
+    }
+    Image::from_buffer(
+        bytes,
+        ImageType::Format(ImageFormat::Png),
+        CompressedImageFormats::NONE,
+        true,
+        ImageSampler::linear(),
+        RenderAssetUsages::default(),
+    )
+    .ok()
+}
+
+/// Extracts a safe pack-relative PNG path (e.g. `"cards/red_7.png"`) from a server pack URL
+/// (e.g. `"/packs/my-pack/cards/red_7.png"`). Returns `None` for non-matching or non-PNG entries.
+pub fn pack_card_rel_path(pack: &VisualPackSummary, card_key: &str) -> Option<String> {
+    let url = pack.cards.get(card_key)?;
+    let prefix = format!("/packs/{}/", pack.id);
+    let rel = url.strip_prefix(&prefix)?;
+    if rel.is_empty() || rel.contains("..") || rel.starts_with('/') {
+        return None;
+    }
+    rel.to_ascii_lowercase()
+        .ends_with(".png")
+        .then(|| rel.to_owned())
+}
+
+/// Parses a `#RGB`, `#RRGGBB`, or `#RRGGBBAA` hex color string into a Bevy sRGB [`Color`].
+pub fn parse_hex_color(raw: &str) -> Option<Color> {
+    let hex = raw.trim().strip_prefix('#')?;
+    let parse_pair = |s: &str| u8::from_str_radix(s, 16).ok();
+    match hex.len() {
+        3 => {
+            let mut chars = hex.chars();
+            let expand = |c: char| -> Option<u8> { Some((c.to_digit(16)? as u8) * 17) };
+            let r = expand(chars.next()?)?;
+            let g = expand(chars.next()?)?;
+            let b = expand(chars.next()?)?;
+            Some(Color::srgb_u8(r, g, b))
+        }
+        6 => {
+            let r = parse_pair(&hex[0..2])?;
+            let g = parse_pair(&hex[2..4])?;
+            let b = parse_pair(&hex[4..6])?;
+            Some(Color::srgb_u8(r, g, b))
+        }
+        8 => {
+            let r = parse_pair(&hex[0..2])?;
+            let g = parse_pair(&hex[2..4])?;
+            let b = parse_pair(&hex[4..6])?;
+            let a = parse_pair(&hex[6..8])?;
+            Some(Color::srgba_u8(r, g, b, a))
+        }
+        _ => None,
+    }
+}
+
+/// Resolves the studio felt, spotlight, and key-light colors from the active Visual Pack theme.
+/// Falls back cleanly to defaults when no pack is active or fields are omitted/invalid.
+pub fn resolve_studio_theme(active_pack: Option<&VisualPackSummary>) -> ResolvedStudioTheme {
+    let Some(theme) = active_pack.and_then(|p| p.theme.as_ref()) else {
+        return ResolvedStudioTheme::default();
+    };
+    let table_felt = theme
+        .table_felt
+        .as_deref()
+        .and_then(parse_hex_color)
+        .unwrap_or(DEFAULT_TABLE_FELT_COLOR);
+    let spotlight_color = theme.spotlight_tint.as_deref().and_then(parse_hex_color);
+    let spotlight_tint = spotlight_color.unwrap_or(DEFAULT_SPOTLIGHT_COLOR);
+    let key_light_tint = spotlight_color
+        .map(|spot| blend_colors(DEFAULT_KEY_LIGHT_COLOR, spot, 0.35))
+        .unwrap_or(DEFAULT_KEY_LIGHT_COLOR);
+
+    ResolvedStudioTheme {
+        table_felt,
+        spotlight_tint,
+        key_light_tint,
+    }
+}
+
+fn blend_colors(a: Color, b: Color, t: f32) -> Color {
+    let a = a.to_srgba();
+    let b = b.to_srgba();
+    let t = t.clamp(0.0, 1.0);
+    Color::srgba(
+        a.red + (b.red - a.red) * t,
+        a.green + (b.green - a.green) * t,
+        a.blue + (b.blue - a.blue) * t,
+        a.alpha + (b.alpha - a.alpha) * t,
+    )
+}
+
+/// Spawns the elliptical PlayLink game-show studio stage, lighting rig, camera, and shared assets.
 pub fn setup_studio_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -127,13 +402,13 @@ pub fn setup_studio_scene(
         affects_lightmapped_meshes: true,
     });
 
-    // Build shared reusable meshes and procedural textures.
-    let pedestal_mesh = make_mesh(&mut meshes, Cylinder::new(0.46, 0.36));
-    let pedestal_ring_mesh = make_mesh(&mut meshes, Torus::new(0.032, 0.45));
-    let body_mesh = make_mesh(&mut meshes, Capsule3d::new(0.22, 0.48));
-    let head_mesh = make_mesh(&mut meshes, Sphere::new(0.21));
-    let bot_visor_mesh = make_mesh(&mut meshes, Cuboid::new(0.28, 0.09, 0.14));
-    let halo_mesh = make_mesh(&mut meshes, Torus::new(0.035, 0.36));
+    // Build shared reusable meshes and procedural fallback textures.
+    let pedestal_mesh = make_mesh(&mut meshes, Cylinder::new(0.44, 0.36));
+    let pedestal_ring_mesh = make_mesh(&mut meshes, Torus::new(0.030, 0.43));
+    let body_mesh = make_mesh(&mut meshes, Capsule3d::new(0.21, 0.46));
+    let head_mesh = make_mesh(&mut meshes, Sphere::new(0.20));
+    let bot_visor_mesh = make_mesh(&mut meshes, Cuboid::new(0.26, 0.09, 0.14));
+    let halo_mesh = make_mesh(&mut meshes, Torus::new(0.034, 0.34));
     let beacon_mesh = make_mesh(&mut meshes, Sphere::new(0.11));
     let card_slab_mesh = make_mesh(
         &mut meshes,
@@ -150,30 +425,27 @@ pub fn setup_studio_scene(
         metallic: 0.05,
         ..default()
     });
-    let card_back_image = images.add(build_card_back_image());
+    let card_back_image = images.add(build_card_back_image("#2d3561"));
     let card_back_mat = materials.add(StandardMaterial {
         base_color_texture: Some(card_back_image),
         perceptual_roughness: 0.35,
         metallic: 0.18,
         ..default()
     });
-    let unknown_img = images.add(build_card_face_image(None));
+    let unknown_img = images.add(build_procedural_face_image("?", None, "#7884a5"));
     let card_unknown_face_mat = materials.add(StandardMaterial {
         base_color_texture: Some(unknown_img),
         perceptual_roughness: 0.38,
         metallic: 0.05,
         ..default()
     });
-    let card_face_mats: [Handle<StandardMaterial>; 14] = std::array::from_fn(|val| {
-        let tex = images.add(build_card_face_image(Some(val as u8)));
-        materials.add(StandardMaterial {
-            base_color_texture: Some(tex),
-            perceptual_roughness: 0.32,
-            metallic: 0.04,
-            ..default()
-        })
-    });
 
+    let table_felt_mat = materials.add(StandardMaterial {
+        base_color: DEFAULT_TABLE_FELT_COLOR,
+        metallic: 0.12,
+        perceptual_roughness: 0.68,
+        ..default()
+    });
     let dark_chrome_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.10, 0.11, 0.18),
         metallic: 0.82,
@@ -219,7 +491,7 @@ pub fn setup_studio_scene(
         card_edge_mat,
         card_back_mat,
         card_unknown_face_mat,
-        card_face_mats,
+        table_felt_mat: table_felt_mat.clone(),
         dark_chrome_mat: dark_chrome_mat.clone(),
         bot_visor_mat,
         halo_active_mat,
@@ -227,7 +499,7 @@ pub fn setup_studio_scene(
         beacon_mat,
     });
 
-    // --- Circular multi-tiered PlayLink studio stage ---
+    // --- Elliptical multi-tiered PlayLink studio stage (sized comfortably for 1-8 seats) ---
     let outer_floor_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.06, 0.065, 0.145),
         metallic: 0.35,
@@ -238,12 +510,6 @@ pub fn setup_studio_scene(
         base_color: Color::srgb(0.09, 0.095, 0.22),
         metallic: 0.55,
         perceptual_roughness: 0.32,
-        ..default()
-    });
-    let table_top_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.11, 0.10, 0.26),
-        metallic: 0.15,
-        perceptual_roughness: 0.58,
         ..default()
     });
     let center_well_mat = materials.add(StandardMaterial {
@@ -274,74 +540,84 @@ pub fn setup_studio_scene(
     // Outer floor disc
     spawn_static_mesh(
         &mut commands,
-        make_mesh(&mut meshes, Cylinder::new(12.0, 0.16)),
+        make_mesh(&mut meshes, Cylinder::new(14.5, 0.16)),
         outer_floor_mat,
         Transform::from_xyz(0.0, -0.24, 0.0),
     );
-    // Elevated mid studio dais
+    // Elevated elliptical studio dais + uniform glowing cyan bevel rim
+    let unit_cyl_dais = make_mesh(&mut meshes, Cylinder::new(1.0, 0.18));
     spawn_static_mesh(
         &mut commands,
-        make_mesh(&mut meshes, Cylinder::new(6.2, 0.18)),
+        unit_cyl_dais.clone(),
+        cyan_neon_mat.clone(),
+        Transform::from_xyz(0.0, -0.10, 0.0).with_scale(Vec3::new(7.90, 1.0, 6.45)),
+    );
+    spawn_static_mesh(
+        &mut commands,
+        unit_cyl_dais,
         dais_mat,
-        Transform::from_xyz(0.0, -0.09, 0.0),
+        Transform::from_xyz(0.0, -0.09, 0.0).with_scale(Vec3::new(7.78, 1.0, 6.33)),
     );
-    // Glowing cyan outer neon ring
+    // Elliptical table pedestal base
     spawn_static_mesh(
         &mut commands,
-        make_mesh(&mut meshes, Torus::new(0.065, 6.22)),
-        cyan_neon_mat.clone(),
-        Transform::from_xyz(0.0, 0.01, 0.0),
-    );
-    // Secondary cyan inner floor ring
-    spawn_static_mesh(
-        &mut commands,
-        make_mesh(&mut meshes, Torus::new(0.03, 4.88)),
-        cyan_neon_mat.clone(),
-        Transform::from_xyz(0.0, 0.01, 0.0),
-    );
-    // Table pedestal base
-    spawn_static_mesh(
-        &mut commands,
-        make_mesh(&mut meshes, Cylinder::new(1.55, TABLE_SURFACE_Y - 0.1)),
+        make_mesh(&mut meshes, Cylinder::new(1.0, TABLE_SURFACE_Y - 0.1)),
         dark_chrome_mat,
-        Transform::from_xyz(0.0, (TABLE_SURFACE_Y - 0.1) * 0.5, 0.0),
+        Transform::from_xyz(0.0, (TABLE_SURFACE_Y - 0.1) * 0.5, 0.0)
+            .with_scale(Vec3::new(2.35, 1.0, 1.65)),
     );
-    // Circular card table top
+    // Elliptical glowing magenta table rim collar + felt table top
     spawn_static_mesh(
         &mut commands,
-        make_mesh(&mut meshes, Cylinder::new(TABLE_RADIUS, 0.14)),
-        table_top_mat,
-        Transform::from_xyz(0.0, TABLE_SURFACE_Y - 0.07, 0.0),
-    );
-    // Inner glowing cyan center mat for deck & discard
-    spawn_static_mesh(
-        &mut commands,
-        make_mesh(&mut meshes, Cylinder::new(1.18, 0.015)),
-        center_well_mat,
-        Transform::from_xyz(0.0, TABLE_SURFACE_Y + 0.002, 0.0),
-    );
-    spawn_static_mesh(
-        &mut commands,
-        make_mesh(&mut meshes, Torus::new(0.022, 1.19)),
-        cyan_neon_mat,
-        Transform::from_xyz(0.0, TABLE_SURFACE_Y + 0.01, 0.0),
-    );
-    // Glowing magenta outer table rim
-    spawn_static_mesh(
-        &mut commands,
-        make_mesh(&mut meshes, Torus::new(0.06, TABLE_RADIUS + 0.02)),
+        make_mesh(&mut meshes, Cylinder::new(1.0, 0.12)),
         magenta_neon_mat.clone(),
-        Transform::from_xyz(0.0, TABLE_SURFACE_Y, 0.0),
+        Transform::from_xyz(0.0, TABLE_SURFACE_Y - 0.072, 0.0).with_scale(Vec3::new(
+            TABLE_RADIUS_X + 0.09,
+            1.0,
+            TABLE_RADIUS_Z + 0.09,
+        )),
+    );
+    let felt_entity = spawn_static_mesh(
+        &mut commands,
+        make_mesh(&mut meshes, Cylinder::new(1.0, 0.14)),
+        table_felt_mat,
+        Transform::from_xyz(0.0, TABLE_SURFACE_Y - 0.07, 0.0).with_scale(Vec3::new(
+            TABLE_RADIUS_X,
+            1.0,
+            TABLE_RADIUS_Z,
+        )),
+    );
+    commands.entity(felt_entity).insert(TableFeltMarker);
+
+    // Elliptical inner cyan center well for deck, discard, and center/trick cards
+    let unit_well = make_mesh(&mut meshes, Cylinder::new(1.0, 0.015));
+    spawn_static_mesh(
+        &mut commands,
+        unit_well.clone(),
+        cyan_neon_mat,
+        Transform::from_xyz(0.0, TABLE_SURFACE_Y + 0.002, 0.0)
+            .with_scale(Vec3::new(2.05, 1.0, 1.38)),
+    );
+    spawn_static_mesh(
+        &mut commands,
+        unit_well,
+        center_well_mat,
+        Transform::from_xyz(0.0, TABLE_SURFACE_Y + 0.005, 0.0)
+            .with_scale(Vec3::new(1.99, 1.0, 1.33)),
     );
 
-    // Architectural studio perimeter pillars catching colored rim light.
+    // Architectural studio perimeter pillars arranged around an outer ellipse.
     let pillar_mesh = make_mesh(&mut meshes, Cylinder::new(0.24, 6.4));
     let pillar_strip_mesh = make_mesh(&mut meshes, Cuboid::new(0.08, 4.8, 0.08));
+    let cyan_strip_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.0, 0.9, 1.0),
+        emissive: LinearRgba::new(0.0, 2.2, 3.4, 1.0),
+        ..default()
+    });
     for i in 0..8 {
         let angle = (i as f32 / 8.0) * TAU + PI / 8.0;
-        let r = 8.9;
-        let x = angle.cos() * r;
-        let z = angle.sin() * r;
+        let x = angle.sin() * 10.2;
+        let z = angle.cos() * 8.6;
         spawn_static_mesh(
             &mut commands,
             pillar_mesh.clone(),
@@ -351,14 +627,9 @@ pub fn setup_studio_scene(
         let strip_mat = if i % 2 == 0 {
             magenta_neon_mat.clone()
         } else {
-            // subtle reuse
-            materials.add(StandardMaterial {
-                base_color: Color::srgb(0.0, 0.9, 1.0),
-                emissive: LinearRgba::new(0.0, 2.2, 3.4, 1.0),
-                ..default()
-            })
+            cyan_strip_mat.clone()
         };
-        let inward_rot = Quat::from_rotation_y(-angle + FRAC_PI_2);
+        let inward_rot = Quat::from_rotation_y((-x).atan2(-z));
         spawn_static_mesh(
             &mut commands,
             pillar_strip_mesh.clone(),
@@ -376,13 +647,13 @@ pub fn setup_studio_scene(
 
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(1.0, 0.94, 0.86),
+            color: DEFAULT_KEY_LIGHT_COLOR,
             illuminance: 6_800.0,
             shadow_maps_enabled: shadows_on,
             contact_shadows_enabled: contact_on,
             ..default()
         },
-        Transform::from_xyz(4.5, 9.5, 5.2)
+        Transform::from_xyz(5.0, 10.2, 5.8)
             .looking_at(Vec3::new(0.0, TABLE_SURFACE_Y, 0.0), Vec3::Y),
         StudioKeyLight,
     ));
@@ -391,15 +662,15 @@ pub fn setup_studio_scene(
     commands.spawn((
         PointLight {
             color: Color::srgb(0.12, 0.88, 1.0),
-            intensity: 1_100_000.0,
-            range: 22.0,
+            intensity: 1_250_000.0,
+            range: 25.0,
             shadow_maps_enabled: false,
             contact_shadows_enabled: false,
             ..default()
         },
-        Transform::from_xyz(-6.4, 4.2, -3.5),
+        Transform::from_xyz(-7.6, 4.4, -4.0),
         StudioRimLight {
-            base_intensity: 1_100_000.0,
+            base_intensity: 1_250_000.0,
         },
     ));
 
@@ -407,42 +678,42 @@ pub fn setup_studio_scene(
     commands.spawn((
         PointLight {
             color: Color::srgb(1.0, 0.25, 0.68),
-            intensity: 950_000.0,
-            range: 22.0,
+            intensity: 1_100_000.0,
+            range: 25.0,
             shadow_maps_enabled: false,
             contact_shadows_enabled: false,
             ..default()
         },
-        Transform::from_xyz(6.4, 4.0, -3.0),
+        Transform::from_xyz(7.6, 4.2, -3.6),
         StudioRimLight {
-            base_intensity: 950_000.0,
+            base_intensity: 1_100_000.0,
         },
     ));
 
     // Dynamic overhead SpotLight tracking the active player's seat.
     commands.spawn((
         SpotLight {
-            color: Color::srgb(1.0, 0.92, 0.72),
-            intensity: 2_200_000.0,
-            range: 18.0,
-            inner_angle: 0.26,
-            outer_angle: 0.56,
+            color: DEFAULT_SPOTLIGHT_COLOR,
+            intensity: 2_600_000.0,
+            range: 22.0,
+            inner_angle: 0.28,
+            outer_angle: 0.60,
             shadow_maps_enabled: shadows_on,
             contact_shadows_enabled: contact_on,
             ..default()
         },
-        Transform::from_xyz(0.0, 6.4, 0.0)
+        Transform::from_xyz(0.0, 7.2, 0.0)
             .looking_at(Vec3::new(0.0, TABLE_SURFACE_Y, 0.0), Vec3::Z),
         ActiveSeatSpotlight {
             target_pos: Vec3::new(0.0, TABLE_SURFACE_Y, 0.0),
         },
     ));
 
-    // --- Broadcast TV Camera ---
+    // --- Broadcast TV Camera (framed to show all 8 seats around the elliptical table) ---
     let cam = commands
         .spawn((
             Camera3d::default(),
-            Transform::from_xyz(0.0, 7.6, 8.9).looking_at(Vec3::new(0.0, 0.45, -0.35), Vec3::Y),
+            Transform::from_xyz(0.0, 9.6, 11.2).looking_at(Vec3::new(0.0, 0.35, -0.25), Vec3::Y),
             StudioCamera,
         ))
         .id();
@@ -494,14 +765,71 @@ pub fn sync_graphics_tier(
     }
 }
 
-/// Synchronizes logical [`SeatAvatarEntity`] and [`TableCardEntity`] ECS entities from [`LatestTvState`].
-/// Works with or without 3D rendering (`StudioAssets` is optional for headless/test execution).
+/// Applies live Visual Pack theme colors (`table_felt`, `spotlight_tint`) onto the felt table
+/// material and studio lighting rig, resetting cleanly to defaults when no pack is active.
+#[allow(clippy::too_many_arguments)]
+pub fn sync_studio_theme(
+    tv_state: Res<LatestTvState>,
+    mut theme_state: ResMut<StudioThemeState>,
+    studio_assets: Option<Res<StudioAssets>>,
+    mut materials: Option<ResMut<Assets<StandardMaterial>>>,
+    felt_q: Query<&MeshMaterial3d<StandardMaterial>, With<TableFeltMarker>>,
+    mut key_light_q: Query<&mut DirectionalLight, With<StudioKeyLight>>,
+    mut spot_q: Query<&mut SpotLight, With<ActiveSeatSpotlight>>,
+) {
+    if theme_state.last_rev == tv_state.revision && tv_state.revision != 0 {
+        return;
+    }
+    theme_state.last_rev = tv_state.revision;
+
+    let active_pack = tv_state.active_pack();
+    let resolved = resolve_studio_theme(active_pack);
+    let pack_id = active_pack.map(|p| p.id.clone());
+
+    if resolved == theme_state.resolved && pack_id == theme_state.active_pack_id {
+        return;
+    }
+    theme_state.resolved = resolved;
+    theme_state.active_pack_id = pack_id;
+
+    if let Some(mats) = materials.as_deref_mut() {
+        if let Some(assets) = studio_assets.as_deref()
+            && let Some(mut mat) = mats.get_mut(&assets.table_felt_mat)
+        {
+            mat.base_color = resolved.table_felt;
+        }
+        for mat_handle in &felt_q {
+            if let Some(mut mat) = mats.get_mut(&mat_handle.0) {
+                mat.base_color = resolved.table_felt;
+            }
+        }
+    }
+    for mut key in &mut key_light_q {
+        key.color = resolved.key_light_tint;
+    }
+    for mut spot in &mut spot_q {
+        spot.color = resolved.spotlight_tint;
+    }
+}
+
+/// Optional rendering/asset resources bundled so [`sync_table_entities`] stays within Bevy's
+/// system parameter limit while working cleanly in headless `MinimalPlugins` mode.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct TableCardAssets<'w> {
+    pub bridge: Option<Res<'w, ServerBridge>>,
+    pub studio_assets: Option<Res<'w, StudioAssets>>,
+    pub materials: Option<ResMut<'w, Assets<StandardMaterial>>>,
+    pub images: Option<ResMut<'w, Assets<Image>>>,
+    pub card_cache: Option<ResMut<'w, CardMaterialCache>>,
+}
+
+/// Synchronizes logical [`SeatAvatarEntity`] and [`TableCardEntity`] ECS entities from
+/// [`LatestTvState::table_scene`]. Works cleanly with or without 3D rendering resources.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_table_entities(
     mut commands: Commands,
     tv_state: Res<LatestTvState>,
-    studio_assets: Option<Res<StudioAssets>>,
-    mut materials: Option<ResMut<Assets<StandardMaterial>>>,
+    mut assets_res: TableCardAssets,
     mut last_rev: Local<u64>,
     mut seats_q: Query<(Entity, &mut SeatAvatarEntity, Option<&Children>)>,
     mut cards_q: Query<(Entity, &mut TableCardEntity, Option<&Children>)>,
@@ -510,6 +838,7 @@ pub fn sync_table_entities(
     halo_q: Query<Entity, With<AvatarHaloMarker>>,
     beacon_q: Query<Entity, With<AvatarBeaconMarker>>,
     face_cap_q: Query<Entity, With<CardFaceCapMarker>>,
+    back_cap_q: Query<Entity, With<CardBackCapMarker>>,
     mut spotlight_q: Query<&mut ActiveSeatSpotlight>,
 ) {
     if *last_rev == tv_state.revision {
@@ -527,8 +856,19 @@ pub fn sync_table_entities(
         return;
     };
 
-    let desired_seats = build_desired_seats(snapshot, tv_state.cabo_view.as_ref());
-    let desired_cards = build_desired_cards(tv_state.cabo_view.as_ref());
+    let active_pack = tv_state.active_pack();
+    let pack_changed = assets_res
+        .card_cache
+        .as_mut()
+        .is_some_and(|cache| cache.sync_active_pack(active_pack.map(|p| p.id.as_str())));
+
+    let scene = snapshot.table_scene.as_ref();
+    let desired_seats = build_desired_seats(snapshot, scene);
+    let desired_cards = build_desired_cards(scene);
+    let deck_back_key = scene
+        .map(|s| s.deck_back_key.as_str())
+        .filter(|k| !k.is_empty())
+        .unwrap_or("back");
 
     // Index existing seat entities by PlayerId.
     let mut existing_seats: HashMap<PlayerId, Entity> = HashMap::new();
@@ -551,9 +891,11 @@ pub fn sync_table_entities(
                     seat.avatar_id != desired.avatar_id || seat.connected != desired.connected;
                 *seat = desired.clone();
 
-                if let (Some(assets), Some(mats), Some(children)) =
-                    (studio_assets.as_deref(), materials.as_deref_mut(), children)
-                {
+                if let (Some(assets), Some(mats), Some(children)) = (
+                    assets_res.studio_assets.as_deref(),
+                    assets_res.materials.as_deref_mut(),
+                    children,
+                ) {
                     update_seat_visuals(
                         &mut commands,
                         children,
@@ -569,15 +911,16 @@ pub fn sync_table_entities(
                 }
             }
         } else {
-            let yaw = desired.anchor_pos.x.atan2(desired.anchor_pos.z) + PI;
             let tf = Transform::from_translation(desired.anchor_pos)
-                .with_rotation(Quat::from_rotation_y(yaw));
+                .with_rotation(Quat::from_rotation_y(desired.yaw));
             let entity = commands
                 .spawn((desired.clone(), tf, Visibility::default()))
                 .id();
 
-            if let (Some(assets), Some(mats)) = (studio_assets.as_deref(), materials.as_deref_mut())
-            {
+            if let (Some(assets), Some(mats)) = (
+                assets_res.studio_assets.as_deref(),
+                assets_res.materials.as_deref_mut(),
+            ) {
                 attach_seat_visuals(&mut commands, entity, desired, assets, mats);
             }
         }
@@ -605,31 +948,70 @@ pub fn sync_table_entities(
         seen_cards.insert(desired.zone);
         if let Some(&entity) = existing_cards.get(&desired.zone) {
             if let Ok((_, mut card, children)) = cards_q.get_mut(entity) {
-                let value_changed = card.value != desired.value || card.face_up != desired.face_up;
+                let visual_changed = pack_changed
+                    || card.card_key != desired.card_key
+                    || card.face_up != desired.face_up
+                    || card.label != desired.label
+                    || card.accent_hex != desired.accent_hex;
                 *card = desired.clone();
 
-                if value_changed
-                    && let (Some(assets), Some(children)) = (studio_assets.as_deref(), children)
+                if visual_changed
+                    && let (Some(assets), Some(mats), Some(imgs), Some(cache), Some(children)) = (
+                        assets_res.studio_assets.as_deref(),
+                        assets_res.materials.as_deref_mut(),
+                        assets_res.images.as_deref_mut(),
+                        assets_res.card_cache.as_deref_mut(),
+                        children,
+                    )
                 {
-                    let face_mat = card_face_material(assets, desired.value);
+                    let (face_mat, back_mat) = resolve_card_cap_materials(
+                        desired,
+                        deck_back_key,
+                        active_pack,
+                        assets_res.bridge.as_deref(),
+                        assets,
+                        imgs,
+                        mats,
+                        cache,
+                    );
                     for child in children.iter() {
                         if face_cap_q.contains(child) {
                             commands
                                 .entity(child)
                                 .insert(MeshMaterial3d(face_mat.clone()));
+                        } else if back_cap_q.contains(child) {
+                            commands
+                                .entity(child)
+                                .insert(MeshMaterial3d(back_mat.clone()));
                         }
                     }
                 }
             }
         } else {
-            let tf =
-                Transform::from_translation(desired.target_pos).with_rotation(desired.target_rot);
+            let tf = Transform::from_translation(desired.target_pos)
+                .with_rotation(desired.target_rot)
+                .with_scale(desired.target_scale);
             let entity = commands
                 .spawn((desired.clone(), tf, Visibility::default()))
                 .id();
 
-            if let Some(assets) = studio_assets.as_deref() {
-                attach_card_visuals(&mut commands, entity, desired, assets);
+            if let (Some(assets), Some(mats), Some(imgs), Some(cache)) = (
+                assets_res.studio_assets.as_deref(),
+                assets_res.materials.as_deref_mut(),
+                assets_res.images.as_deref_mut(),
+                assets_res.card_cache.as_deref_mut(),
+            ) {
+                let (face_mat, back_mat) = resolve_card_cap_materials(
+                    desired,
+                    deck_back_key,
+                    active_pack,
+                    assets_res.bridge.as_deref(),
+                    assets,
+                    imgs,
+                    mats,
+                    cache,
+                );
+                attach_card_visuals(&mut commands, entity, assets, face_mat, back_mat);
             }
         }
     }
@@ -641,6 +1023,64 @@ pub fn sync_table_entities(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn resolve_card_cap_materials(
+    card: &TableCardEntity,
+    deck_back_key: &str,
+    active_pack: Option<&VisualPackSummary>,
+    bridge: Option<&ServerBridge>,
+    assets: &StudioAssets,
+    images: &mut Assets<Image>,
+    materials: &mut Assets<StandardMaterial>,
+    cache: &mut CardMaterialCache,
+) -> (Handle<StandardMaterial>, Handle<StandardMaterial>) {
+    let loader =
+        |pack_id: &str, rel_path: &str| bridge.and_then(|b| b.read_pack_asset(pack_id, rel_path));
+
+    let face_mat = if card.face_up {
+        cache
+            .get_or_insert_material(
+                active_pack,
+                &card.card_key,
+                true,
+                &card.label,
+                card.sublabel.as_deref(),
+                &card.accent_hex,
+                images,
+                materials,
+                loader,
+            )
+            .0
+    } else {
+        assets.card_unknown_face_mat.clone()
+    };
+
+    let back_key = if !card.face_up && !card.card_key.is_empty() {
+        card.card_key.as_str()
+    } else {
+        deck_back_key
+    };
+    let back_mat = if active_pack.is_some() || !card.face_up {
+        cache
+            .get_or_insert_material(
+                active_pack,
+                back_key,
+                false,
+                "",
+                None,
+                &card.accent_hex,
+                images,
+                materials,
+                loader,
+            )
+            .0
+    } else {
+        assets.card_back_mat.clone()
+    };
+
+    (face_mat, back_mat)
+}
+
 type SlabFilter = (
     With<CardVisualSlabMarker>,
     Without<TableCardEntity>,
@@ -648,10 +1088,10 @@ type SlabFilter = (
 );
 type SpotlightFilter = (Without<SeatAvatarEntity>, Without<TableCardEntity>);
 
-/// Smoothly animates cards (slide + flip), avatar idle bounce, CABO beacon pulse, and spotlight sweep.
+/// Smoothly animates cards (slide, flip, scale), avatar idle bounce, highlight pulse, and spotlight sweep.
 pub fn animate_studio_entities(
     time: Res<Time>,
-    tv_state: Res<LatestTvState>,
+    theme_state: Option<Res<StudioThemeState>>,
     mut cards_q: Query<
         (&TableCardEntity, &mut Transform, Option<&Children>),
         Without<SeatAvatarEntity>,
@@ -667,6 +1107,7 @@ pub fn animate_studio_entities(
     for (card, mut tf, children) in &mut cards_q {
         tf.translation = tf.translation.lerp(card.target_pos, lerp_t);
         tf.rotation = tf.rotation.slerp(card.target_rot, lerp_t);
+        tf.scale = tf.scale.lerp(card.target_scale, lerp_t);
 
         if card.zone == CardZone::DrawDeck
             && let Some(children) = children
@@ -680,7 +1121,11 @@ pub fn animate_studio_entities(
         }
     }
 
+    let mut any_highlighted = false;
     for (seat, mut tf) in &mut seats_q {
+        if seat.is_highlighted {
+            any_highlighted = true;
+        }
         let phase = seat.seat_index as f32 * 0.9;
         let bob = if seat.is_active {
             (elapsed * 4.5 + phase).sin().abs() * 0.11
@@ -689,35 +1134,297 @@ pub fn animate_studio_entities(
         };
         let desired_pos = seat.anchor_pos + Vec3::Y * bob;
         tf.translation = tf.translation.lerp(desired_pos, lerp_t);
-
-        let yaw = seat.anchor_pos.x.atan2(seat.anchor_pos.z) + PI;
-        let desired_rot = Quat::from_rotation_y(yaw);
+        let desired_rot = Quat::from_rotation_y(seat.yaw);
         tf.rotation = tf.rotation.slerp(desired_rot, lerp_t);
     }
 
-    let cabo_called = tv_state
-        .cabo_view
+    let base_spotlight = theme_state
         .as_ref()
-        .is_some_and(|v| v.cabo_caller_id.is_some());
+        .map(|s| s.resolved.spotlight_tint)
+        .unwrap_or(DEFAULT_SPOTLIGHT_COLOR);
 
     for (spot, mut tf, mut light) in &mut spotlight_q {
-        let desired_pos = Vec3::new(spot.target_pos.x * 0.4, 6.4, spot.target_pos.z * 0.4);
+        let desired_pos = Vec3::new(spot.target_pos.x * 0.4, 7.2, spot.target_pos.z * 0.4);
         tf.translation = tf.translation.lerp(desired_pos, 1.0 - (-5.0 * dt).exp());
         let look = Transform::from_translation(tf.translation).looking_at(spot.target_pos, Vec3::Z);
         tf.rotation = tf.rotation.slerp(look.rotation, 1.0 - (-6.0 * dt).exp());
 
-        if cabo_called {
+        if any_highlighted {
             let pulse = (elapsed * 6.0).sin() * 0.5 + 0.5;
-            light.color = Color::srgb(1.0, 0.35 + pulse * 0.38, 0.25);
+            light.color = blend_colors(base_spotlight, HIGHLIGHT_PULSE_COLOR, 0.35 + pulse * 0.45);
         } else {
-            light.color = Color::srgb(1.0, 0.92, 0.72);
+            light.color = base_spotlight;
         }
     }
 }
 
+/// Computes the seat avatar and card-zone poses evenly around the elliptical felt table facing inward.
+pub fn compute_seat_pose(seat_index: usize, total_seats: usize) -> SeatPose {
+    let total = total_seats.max(1);
+    let angle = seat_angle(seat_index, total);
+    let anchor_pos = Vec3::new(
+        angle.sin() * AVATAR_RING_RADIUS_X,
+        0.0,
+        angle.cos() * AVATAR_RING_RADIUS_Z,
+    );
+    let card_anchor_pos = Vec3::new(
+        angle.sin() * CARD_RING_RADIUS_X,
+        TABLE_SURFACE_Y,
+        angle.cos() * CARD_RING_RADIUS_Z,
+    );
+    let forward = Vec3::new(-anchor_pos.x, 0.0, -anchor_pos.z).normalize_or(Vec3::NEG_Z);
+    let right = forward.cross(Vec3::Y).normalize_or(Vec3::X);
+    let yaw = forward.x.atan2(forward.z);
+
+    SeatPose {
+        seat_index,
+        angle,
+        anchor_pos,
+        card_anchor_pos,
+        forward,
+        right,
+        yaw,
+    }
+}
+
+/// Computes deterministic 3D placements for a seat's cards across all four [`SeatCardLayout`] modes.
+pub fn compute_seat_card_placements(
+    pose: &SeatPose,
+    layout: SeatCardLayout,
+    cards: &[SceneCard],
+    total_seats: usize,
+) -> Vec<CardPlacement> {
+    let n = cards.len();
+    if n == 0 {
+        return Vec::new();
+    }
+
+    let base_scale = match total_seats {
+        0..=4 => 1.0,
+        5..=6 => 0.86,
+        _ => 0.72,
+    };
+
+    match layout {
+        SeatCardLayout::Row => {
+            let max_span = match total_seats {
+                0..=2 => 4.2,
+                3..=4 => 2.75,
+                5..=6 => 1.95,
+                _ => 1.48,
+            };
+            let desired_step = CARD_WIDTH * base_scale * 1.12;
+            let col_step = if n > 1 {
+                desired_step.min(max_span / (n - 1) as f32)
+            } else {
+                0.0
+            };
+            let card_scale = if n > 1 {
+                (col_step / (CARD_WIDTH * 1.06))
+                    .min(base_scale)
+                    .clamp(0.42, 1.0)
+            } else {
+                base_scale
+            };
+
+            cards
+                .iter()
+                .enumerate()
+                .map(|(idx, card)| {
+                    let offset = (idx as f32 - (n as f32 - 1.0) * 0.5) * col_step;
+                    let lift = TABLE_SURFACE_Y
+                        + CARD_HEIGHT * 0.5 * card_scale
+                        + 0.008
+                        + if card.face_up { 0.012 } else { 0.0 };
+                    let pos = pose.card_anchor_pos * Vec3::new(1.0, 0.0, 1.0)
+                        + pose.right * offset
+                        + Vec3::Y * lift;
+                    let flip = if card.face_up {
+                        Quat::IDENTITY
+                    } else {
+                        Quat::from_rotation_z(PI)
+                    };
+                    CardPlacement {
+                        position: pos,
+                        rotation: Quat::from_rotation_y(pose.yaw) * flip,
+                        scale: Vec3::splat(card_scale),
+                    }
+                })
+                .collect()
+        }
+        SeatCardLayout::Grid { cols, rows } => {
+            let eff_cols = (cols as usize).max(1);
+            let eff_rows = (rows as usize).max(1).max(n.div_ceil(eff_cols));
+            let max_width = match total_seats {
+                0..=4 => 2.65,
+                5..=6 => 2.05,
+                _ => 1.62,
+            };
+            let max_depth = match total_seats {
+                0..=4 => 2.15,
+                5..=6 => 1.80,
+                _ => 1.58,
+            };
+            let fit_w = max_width / (eff_cols as f32 * CARD_WIDTH * 1.12);
+            let fit_d = max_depth / (eff_rows as f32 * CARD_LENGTH * 1.10);
+            let card_scale = base_scale.min(fit_w).min(fit_d).clamp(0.40, 1.0);
+            let col_step = CARD_WIDTH * card_scale * 1.12;
+            let row_step = CARD_LENGTH * card_scale * 1.10;
+
+            cards
+                .iter()
+                .enumerate()
+                .map(|(idx, card)| {
+                    let col = idx % eff_cols;
+                    let row = idx / eff_cols;
+                    let col_offset = (col as f32 - (eff_cols as f32 - 1.0) * 0.5) * col_step;
+                    let row_offset = (row as f32 - (eff_rows as f32 - 1.0) * 0.5) * row_step;
+                    let lift = TABLE_SURFACE_Y
+                        + CARD_HEIGHT * 0.5 * card_scale
+                        + 0.008
+                        + if card.face_up { 0.012 } else { 0.0 };
+                    // Row 0 sits closer to the table center (+forward); last row sits closest to the player.
+                    let pos = pose.card_anchor_pos * Vec3::new(1.0, 0.0, 1.0)
+                        + pose.right * col_offset
+                        - pose.forward * row_offset
+                        + Vec3::Y * lift;
+                    let flip = if card.face_up {
+                        Quat::IDENTITY
+                    } else {
+                        Quat::from_rotation_z(PI)
+                    };
+                    CardPlacement {
+                        position: pos,
+                        rotation: Quat::from_rotation_y(pose.yaw) * flip,
+                        scale: Vec3::splat(card_scale),
+                    }
+                })
+                .collect()
+        }
+        SeatCardLayout::Fan => {
+            let max_arc = ((n.saturating_sub(1) as f32) * 0.11).min(0.95);
+            let max_lateral = match total_seats {
+                0..=4 => 0.90,
+                5..=6 => 0.72,
+                _ => 0.58,
+            };
+            let span_lateral = ((n.saturating_sub(1) as f32) * 0.12 * base_scale).min(max_lateral);
+            let card_scale = (base_scale * 0.95).clamp(0.55, 1.0);
+
+            cards
+                .iter()
+                .enumerate()
+                .map(|(idx, card)| {
+                    let t = if n <= 1 {
+                        0.0
+                    } else {
+                        (idx as f32 / (n - 1) as f32) * 2.0 - 1.0
+                    };
+                    let fan_angle = t * max_arc * 0.5;
+                    let lateral = t * span_lateral;
+                    let radial_bow = -(t * t) * 0.14 * card_scale;
+                    let lift = TABLE_SURFACE_Y
+                        + CARD_HEIGHT * 0.5 * card_scale
+                        + 0.010
+                        + (idx as f32) * 0.004;
+                    let pos = pose.card_anchor_pos * Vec3::new(1.0, 0.0, 1.0)
+                        + pose.right * lateral
+                        + pose.forward * radial_bow
+                        + Vec3::Y * lift;
+                    let flip = if card.face_up {
+                        Quat::IDENTITY
+                    } else {
+                        Quat::from_rotation_z(PI)
+                    };
+                    CardPlacement {
+                        position: pos,
+                        rotation: Quat::from_rotation_y(pose.yaw - fan_angle) * flip,
+                        scale: Vec3::splat(card_scale),
+                    }
+                })
+                .collect()
+        }
+        SeatCardLayout::Stack => {
+            let card_scale = base_scale.clamp(0.55, 1.0);
+            let per_card_lift = (CARD_HEIGHT * card_scale * 0.92 + 0.002).min(0.032);
+            cards
+                .iter()
+                .enumerate()
+                .map(|(idx, card)| {
+                    let lift = (idx as f32 * per_card_lift).min(0.36);
+                    let twist = (idx as f32 * 1.618).sin() * 0.04;
+                    let pos = pose.card_anchor_pos * Vec3::new(1.0, 0.0, 1.0)
+                        + Vec3::Y
+                            * (TABLE_SURFACE_Y + CARD_HEIGHT * 0.5 * card_scale + 0.008 + lift);
+                    let flip = if card.face_up {
+                        Quat::IDENTITY
+                    } else {
+                        Quat::from_rotation_z(PI)
+                    };
+                    CardPlacement {
+                        position: pos,
+                        rotation: Quat::from_rotation_y(pose.yaw + twist) * flip,
+                        scale: Vec3::splat(card_scale),
+                    }
+                })
+                .collect()
+        }
+    }
+}
+
+/// Computes deterministic non-overlapping center table placements for `TableSceneSpec::center_cards`
+/// (e.g. Wizard current trick, Skyjo drawn card).
+pub fn compute_center_card_placements(
+    cards: &[SceneCard],
+    has_deck_or_discard: bool,
+) -> Vec<CardPlacement> {
+    let n = cards.len();
+    if n == 0 {
+        return Vec::new();
+    }
+
+    let z_pos = if has_deck_or_discard { 0.34 } else { 0.0 };
+    let max_span = 2.85;
+    let desired_step: f32 = 0.56;
+    let col_step = if n > 1 {
+        desired_step.min(max_span / (n - 1) as f32)
+    } else {
+        0.0
+    };
+    let card_scale = if n > 1 {
+        (col_step / (CARD_WIDTH * 1.08)).min(0.98).clamp(0.55, 1.0)
+    } else {
+        1.0
+    };
+
+    cards
+        .iter()
+        .enumerate()
+        .map(|(idx, card)| {
+            let x = (idx as f32 - (n as f32 - 1.0) * 0.5) * col_step;
+            let lift = TABLE_SURFACE_Y + CARD_HEIGHT * 0.5 * card_scale + 0.018;
+            let flip = if card.face_up {
+                Quat::IDENTITY
+            } else {
+                Quat::from_rotation_z(PI)
+            };
+            let gentle_yaw = if n > 1 {
+                ((idx as f32 - (n as f32 - 1.0) * 0.5) * -0.025).clamp(-0.12, 0.12)
+            } else {
+                0.0
+            };
+            CardPlacement {
+                position: Vec3::new(x, lift, z_pos),
+                rotation: Quat::from_rotation_y(gentle_yaw) * flip,
+                scale: Vec3::splat(card_scale),
+            }
+        })
+        .collect()
+}
+
 fn build_desired_seats(
     snapshot: &TvSnapshot,
-    cabo_view: Option<&CaboTvView>,
+    scene: Option<&TableSceneSpec>,
 ) -> Vec<SeatAvatarEntity> {
     let conn_map: HashMap<&PlayerId, bool> = snapshot
         .room
@@ -726,28 +1433,26 @@ fn build_desired_seats(
         .map(|p| (&p.id, p.connected))
         .collect();
 
-    if let Some(view) = cabo_view {
-        let count = view.players.len().max(1);
-        let in_playing = matches!(view.phase, CaboPhase::Playing);
-        view.players
+    if let Some(scene) = scene {
+        let count = scene.seats.len().max(1);
+        scene
+            .seats
             .iter()
             .enumerate()
-            .map(|(idx, p)| {
-                let angle = seat_angle(idx, count);
-                let anchor_pos = Vec3::new(
-                    angle.sin() * AVATAR_RING_RADIUS,
-                    0.0,
-                    angle.cos() * AVATAR_RING_RADIUS,
-                );
+            .map(|(idx, s)| {
+                let pose = compute_seat_pose(idx, count);
                 SeatAvatarEntity {
-                    player_id: p.id.clone(),
+                    player_id: s.player_id.clone(),
                     seat_index: idx,
-                    avatar_id: p.avatar,
-                    is_active: in_playing && p.id == view.active_player_id,
-                    called_cabo: p.called_cabo,
-                    is_bot: p.is_bot,
-                    connected: conn_map.get(&p.id).copied().unwrap_or(true),
-                    anchor_pos,
+                    name: s.name.clone(),
+                    avatar_id: s.avatar,
+                    is_active: s.is_active,
+                    is_highlighted: s.is_highlighted,
+                    status_badge: s.status_badge.clone(),
+                    is_bot: s.is_bot,
+                    connected: conn_map.get(&s.player_id).copied().unwrap_or(s.connected),
+                    anchor_pos: pose.anchor_pos,
+                    yaw: pose.yaw,
                 }
             })
             .collect()
@@ -759,99 +1464,122 @@ fn build_desired_seats(
             .iter()
             .enumerate()
             .map(|(idx, p)| {
-                let angle = seat_angle(idx, count);
-                let anchor_pos = Vec3::new(
-                    angle.sin() * AVATAR_RING_RADIUS,
-                    0.0,
-                    angle.cos() * AVATAR_RING_RADIUS,
-                );
+                let pose = compute_seat_pose(idx, count);
                 SeatAvatarEntity {
                     player_id: p.id.clone(),
                     seat_index: idx,
+                    name: p.name.clone(),
                     avatar_id: p.avatar,
                     is_active: p.is_host,
-                    called_cabo: false,
+                    is_highlighted: false,
+                    status_badge: p.is_host.then(|| "HOST".to_owned()),
                     is_bot: p.is_bot,
                     connected: p.connected,
-                    anchor_pos,
+                    anchor_pos: pose.anchor_pos,
+                    yaw: pose.yaw,
                 }
             })
             .collect()
     }
 }
 
-fn build_desired_cards(cabo_view: Option<&CaboTvView>) -> Vec<TableCardEntity> {
-    let Some(view) = cabo_view else {
+fn build_desired_cards(scene: Option<&TableSceneSpec>) -> Vec<TableCardEntity> {
+    let Some(scene) = scene else {
         return Vec::new();
     };
 
     let mut cards = Vec::new();
+    let has_center = !scene.center_cards.is_empty();
+    let has_deck_or_discard = scene.deck_count > 0 || scene.discard_count > 0;
+    let pile_z = if has_center { -0.52 } else { 0.0 };
 
-    if view.deck_count > 0 {
-        let stack_lift = (view.deck_count as f32 * 0.0022).min(0.10);
+    if scene.deck_count > 0 {
+        let stack_lift = (scene.deck_count as f32 * 0.0022).min(0.10);
+        let back_key = if scene.deck_back_key.is_empty() {
+            "back".to_owned()
+        } else {
+            scene.deck_back_key.clone()
+        };
         cards.push(TableCardEntity {
             zone: CardZone::DrawDeck,
             owner_id: None,
+            card_key: back_key,
+            label: String::new(),
+            sublabel: None,
+            accent_hex: "#2d3561".to_owned(),
             face_up: false,
-            value: None,
-            target_pos: Vec3::new(-0.46, TABLE_SURFACE_Y + 0.025 + stack_lift * 0.5, 0.0),
+            target_pos: Vec3::new(-0.52, TABLE_SURFACE_Y + 0.025 + stack_lift * 0.5, pile_z),
             target_rot: Quat::from_rotation_z(PI),
-            stack_count: view.deck_count,
+            target_scale: Vec3::ONE,
+            stack_count: scene.deck_count,
         });
     }
 
-    if view.discard_count > 0 {
+    if scene.discard_count > 0 || scene.discard_top.is_some() {
+        let top = scene
+            .discard_top
+            .clone()
+            .unwrap_or_else(|| SceneCard::face_down(None));
+        let rot = if top.face_up {
+            Quat::from_rotation_y(-0.08)
+        } else {
+            Quat::from_rotation_z(PI)
+        };
         cards.push(TableCardEntity {
             zone: CardZone::DiscardPile,
-            owner_id: None,
-            face_up: true,
-            value: view.discard_top,
-            target_pos: Vec3::new(0.46, TABLE_SURFACE_Y + 0.032, 0.0),
-            target_rot: Quat::from_rotation_y(-0.08),
-            stack_count: view.discard_count,
+            owner_id: top.owner_id,
+            card_key: top.card_key,
+            label: top.label,
+            sublabel: top.sublabel,
+            accent_hex: top.accent_hex,
+            face_up: top.face_up,
+            target_pos: Vec3::new(0.52, TABLE_SURFACE_Y + 0.032, pile_z),
+            target_rot: rot,
+            target_scale: Vec3::ONE,
+            stack_count: scene.discard_count.max(1),
         });
     }
 
-    let count = view.players.len().max(1);
-    for (seat_index, player) in view.players.iter().enumerate() {
-        let angle = seat_angle(seat_index, count);
-        let dir = Vec3::new(angle.sin(), 0.0, angle.cos());
-        let tangent = Vec3::new(angle.cos(), 0.0, -angle.sin());
-        let yaw = angle + PI;
+    let center_placements =
+        compute_center_card_placements(&scene.center_cards, has_deck_or_discard);
+    for (index, (card, placement)) in scene.center_cards.iter().zip(center_placements).enumerate() {
+        cards.push(TableCardEntity {
+            zone: CardZone::CenterCard { index },
+            owner_id: card.owner_id.clone(),
+            card_key: card.card_key.clone(),
+            label: card.label.clone(),
+            sublabel: card.sublabel.clone(),
+            accent_hex: card.accent_hex.clone(),
+            face_up: card.face_up,
+            target_pos: placement.position,
+            target_rot: placement.rotation,
+            target_scale: placement.scale,
+            stack_count: 1,
+        });
+    }
 
-        let n_cards = player.cards.len();
-        for (slot_index, slot) in player.cards.iter().enumerate() {
-            // Arrange slots in a clean 2-column grid (classic CABO 2x2) or row if > 4.
-            let (col_offset, row_offset) = if n_cards <= 4 {
-                let col = (slot_index % 2) as f32 - 0.5;
-                let row = (slot_index / 2) as f32 - 0.5;
-                (col * 0.54, row * 0.72)
-            } else {
-                let spread = slot_index as f32 - (n_cards as f32 - 1.0) * 0.5;
-                (spread * 0.48, 0.0)
-            };
-
-            let base_radius = 2.25;
-            let pos = dir * (base_radius + row_offset)
-                + tangent * col_offset
-                + Vec3::Y * (TABLE_SURFACE_Y + 0.022 + if slot.face_up { 0.02 } else { 0.0 });
-            let flip = if slot.face_up {
-                Quat::IDENTITY
-            } else {
-                Quat::from_rotation_z(PI)
-            };
-            let rot = Quat::from_rotation_y(yaw) * flip;
-
+    let total_seats = scene.seats.len().max(1);
+    for (seat_index, seat) in scene.seats.iter().enumerate() {
+        let pose = compute_seat_pose(seat_index, total_seats);
+        let placements = compute_seat_card_placements(&pose, seat.layout, &seat.cards, total_seats);
+        for (slot_index, (card, placement)) in seat.cards.iter().zip(placements).enumerate() {
             cards.push(TableCardEntity {
                 zone: CardZone::PlayerSlot {
                     seat_index,
                     slot_index,
                 },
-                owner_id: Some(player.id.clone()),
-                face_up: slot.face_up,
-                value: slot.value,
-                target_pos: pos,
-                target_rot: rot,
+                owner_id: card
+                    .owner_id
+                    .clone()
+                    .or_else(|| Some(seat.player_id.clone())),
+                card_key: card.card_key.clone(),
+                label: card.label.clone(),
+                sublabel: card.sublabel.clone(),
+                accent_hex: card.accent_hex.clone(),
+                face_up: card.face_up,
+                target_pos: placement.position,
+                target_rot: placement.rotation,
+                target_scale: placement.scale,
                 stack_count: 1,
             });
         }
@@ -860,7 +1588,7 @@ fn build_desired_cards(cabo_view: Option<&CaboTvView>) -> Vec<TableCardEntity> {
     cards
 }
 
-/// Distributes player seats around the circular studio table facing the center (away from TV camera back arc).
+/// Distributes player seats evenly around the elliptical studio table (symmetric from broadcast camera).
 fn seat_angle(seat_index: usize, total: usize) -> f32 {
     if total == 1 {
         return 0.0;
@@ -872,7 +1600,6 @@ fn seat_angle(seat_index: usize, total: usize) -> f32 {
             FRAC_PI_2
         };
     }
-    // Slight arc offset so seats frame symmetrically around the TV broadcast camera.
     let step = TAU / total as f32;
     PI + step * (seat_index as f32) + step * 0.5
 }
@@ -930,7 +1657,7 @@ fn attach_seat_visuals(
     } else {
         Visibility::Hidden
     };
-    let beacon_vis = if seat.called_cabo {
+    let beacon_vis = if seat.is_highlighted {
         Visibility::Visible
     } else {
         Visibility::Hidden
@@ -1035,7 +1762,7 @@ fn update_seat_visuals(
             ));
         }
         if beacon_q.contains(child) {
-            commands.entity(child).insert(if seat.called_cabo {
+            commands.entity(child).insert(if seat.is_highlighted {
                 Visibility::Visible
             } else {
                 Visibility::Hidden
@@ -1047,10 +1774,10 @@ fn update_seat_visuals(
 fn attach_card_visuals(
     commands: &mut Commands,
     parent: Entity,
-    card: &TableCardEntity,
     assets: &StudioAssets,
+    face_mat: Handle<StandardMaterial>,
+    back_mat: Handle<StandardMaterial>,
 ) {
-    let face_mat = card_face_material(assets, card.value);
     commands.entity(parent).with_children(|p| {
         spawn_child_mesh(
             p,
@@ -1071,21 +1798,12 @@ fn attach_card_visuals(
         spawn_child_mesh(
             p,
             assets.card_cap_mesh.clone(),
-            assets.card_back_mat.clone(),
+            back_mat,
             Transform::from_xyz(0.0, -(CARD_HEIGHT * 0.5 + 0.002), 0.0)
                 .with_rotation(Quat::from_rotation_z(PI)),
-            (),
+            CardBackCapMarker,
         );
     });
-}
-
-fn card_face_material(assets: &StudioAssets, value: Option<u8>) -> Handle<StandardMaterial> {
-    match value {
-        Some(v) if (v as usize) < assets.card_face_mats.len() => {
-            assets.card_face_mats[v as usize].clone()
-        }
-        _ => assets.card_unknown_face_mat.clone(),
-    }
 }
 
 fn make_mesh(meshes: &mut Assets<Mesh>, shape: impl Meshable) -> Handle<Mesh> {
@@ -1105,7 +1823,7 @@ fn spawn_static_mesh(
     mesh: Handle<Mesh>,
     material: Handle<StandardMaterial>,
     transform: Transform,
-) {
+) -> Entity {
     let entity = commands
         .spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), transform))
         .id();
@@ -1113,8 +1831,7 @@ fn spawn_static_mesh(
     commands
         .entity(entity)
         .insert(bevy::solari::prelude::RaytracingMesh3d(mesh));
-    #[cfg(not(feature = "solari"))]
-    let _ = entity;
+    entity
 }
 
 fn spawn_child_mesh(
@@ -1136,11 +1853,22 @@ fn spawn_child_mesh(
     parent.spawn((Mesh3d(mesh), MeshMaterial3d(material), transform, marker));
 }
 
-/// Generates a vibrant diamond-grid card back texture for face-down CABO cards.
-fn build_card_back_image() -> Image {
+/// Generates a vibrant diamond-grid card back texture for face-down cards.
+fn build_card_back_image(accent_hex: &str) -> Image {
     let w = 64u32;
     let h = 96u32;
     let mut pixels = vec![0u8; (w * h * 4) as usize];
+    let base_rgb = parse_hex_color(accent_hex)
+        .map(|c| {
+            let s = c.to_srgba();
+            [
+                (s.red * 255.0) as u8,
+                (s.green * 255.0) as u8,
+                (s.blue * 255.0) as u8,
+                255,
+            ]
+        })
+        .unwrap_or([38, 28, 92, 255]);
 
     for y in 0..h {
         for x in 0..w {
@@ -1159,7 +1887,7 @@ fn build_card_back_image() -> Image {
             } else if diamond {
                 [155, 72, 235, 255]
             } else {
-                [38, 28, 92, 255]
+                base_rgb
             };
 
             let idx = ((y * w + x) as usize) * 4;
@@ -1182,22 +1910,22 @@ fn build_card_back_image() -> Image {
     img
 }
 
-/// Generates a high-contrast color-coded card face texture with crisp centered digits (`0..=13`).
-fn build_card_face_image(value: Option<u8>) -> Image {
+/// Generates a high-contrast color-coded card face texture using `accent_hex` and centered bitmap text.
+fn build_procedural_face_image(label: &str, sublabel: Option<&str>, accent_hex: &str) -> Image {
     let w = 64u32;
     let h = 96u32;
     let mut pixels = vec![0u8; (w * h * 4) as usize];
 
-    let accent: [u8; 3] = match value {
-        Some(0) => [255, 204, 48],       // Gold
-        Some(1..=3) => [46, 229, 157],   // Mint
-        Some(4..=6) => [0, 198, 255],    // Sky cyan
-        Some(7 | 8) => [72, 130, 255],   // Peek Own
-        Some(9 | 10) => [170, 96, 255],  // Spy Other
-        Some(11 | 12) => [255, 84, 168], // Swap
-        Some(13) => [255, 78, 72],       // King
-        _ => [120, 132, 165],
-    };
+    let accent = parse_hex_color(accent_hex)
+        .map(|c| {
+            let s = c.to_srgba();
+            [
+                (s.red * 255.0) as u8,
+                (s.green * 255.0) as u8,
+                (s.blue * 255.0) as u8,
+            ]
+        })
+        .unwrap_or([120, 132, 165]);
 
     for y in 0..h {
         for x in 0..w {
@@ -1214,11 +1942,40 @@ fn build_card_face_image(value: Option<u8>) -> Image {
         }
     }
 
-    let label = match value {
-        Some(v) => v.to_string(),
-        None => "?".to_owned(),
+    let trimmed = label.trim();
+    let display = if trimmed.is_empty() { "?" } else { trimmed };
+    let short_label: String = display.chars().take(4).collect();
+    let scale = match short_label.len() {
+        1..=2 => 4,
+        3 => 3,
+        _ => 2,
     };
-    draw_centered_bitmap_text(&mut pixels, w, h, &label, 5, [18, 20, 42, 255]);
+    let main_y_offset = if sublabel.is_some_and(|s| !s.trim().is_empty()) {
+        -8
+    } else {
+        0
+    };
+    draw_centered_bitmap_text(
+        &mut pixels,
+        w,
+        h,
+        &short_label,
+        scale,
+        main_y_offset,
+        [18, 20, 42, 255],
+    );
+    if let Some(sub) = sublabel.map(str::trim).filter(|s| !s.is_empty()) {
+        let short_sub: String = sub.chars().take(5).collect();
+        draw_centered_bitmap_text(
+            &mut pixels,
+            w,
+            h,
+            &short_sub,
+            2,
+            16,
+            [accent[0], accent[1], accent[2], 255],
+        );
+    }
 
     let mut img = Image::new(
         Extent3d {
@@ -1241,6 +1998,7 @@ fn draw_centered_bitmap_text(
     img_h: u32,
     text: &str,
     scale: u32,
+    y_offset: i32,
     color: [u8; 4],
 ) {
     let char_w = 3u32;
@@ -1253,10 +2011,10 @@ fn draw_centered_bitmap_text(
     let total_w = (chars.len() as u32 * char_w + (chars.len() as u32 - 1) * spacing) * scale;
     let total_h = char_h * scale;
     let start_x = img_w.saturating_sub(total_w) / 2;
-    let start_y = img_h.saturating_sub(total_h) / 2;
+    let start_y = ((img_h.saturating_sub(total_h) / 2) as i32 + y_offset).max(0) as u32;
 
     for (ci, ch) in chars.iter().enumerate() {
-        let glyph = bitmap_glyph_3x5(*ch);
+        let glyph = bitmap_glyph_3x5(ch.to_ascii_uppercase());
         let ox = start_x + (ci as u32) * (char_w + spacing) * scale;
         for (row_i, row_bits) in glyph.iter().enumerate() {
             for col_i in 0..3u32 {
@@ -1290,6 +2048,39 @@ fn bitmap_glyph_3x5(ch: char) -> [u8; 5] {
         '7' => [0b111, 0b001, 0b010, 0b010, 0b010],
         '8' => [0b111, 0b101, 0b111, 0b101, 0b111],
         '9' => [0b111, 0b101, 0b111, 0b001, 0b111],
+        'A' => [0b010, 0b101, 0b111, 0b101, 0b101],
+        'B' => [0b110, 0b101, 0b110, 0b101, 0b110],
+        'C' => [0b111, 0b100, 0b100, 0b100, 0b111],
+        'D' => [0b110, 0b101, 0b101, 0b101, 0b110],
+        'E' => [0b111, 0b100, 0b110, 0b100, 0b111],
+        'F' => [0b111, 0b100, 0b110, 0b100, 0b100],
+        'G' => [0b111, 0b100, 0b101, 0b101, 0b111],
+        'H' => [0b101, 0b101, 0b111, 0b101, 0b101],
+        'I' => [0b111, 0b010, 0b010, 0b010, 0b111],
+        'J' => [0b001, 0b001, 0b001, 0b101, 0b111],
+        'K' => [0b101, 0b101, 0b110, 0b101, 0b101],
+        'L' => [0b100, 0b100, 0b100, 0b100, 0b111],
+        'M' => [0b101, 0b111, 0b111, 0b101, 0b101],
+        'N' => [0b111, 0b101, 0b101, 0b101, 0b101],
+        'O' => [0b111, 0b101, 0b101, 0b101, 0b111],
+        'P' => [0b111, 0b101, 0b111, 0b100, 0b100],
+        'Q' => [0b111, 0b101, 0b101, 0b111, 0b001],
+        'R' => [0b110, 0b101, 0b110, 0b101, 0b101],
+        'S' => [0b111, 0b100, 0b111, 0b001, 0b111],
+        'T' => [0b111, 0b010, 0b010, 0b010, 0b010],
+        'U' => [0b101, 0b101, 0b101, 0b101, 0b111],
+        'V' => [0b101, 0b101, 0b101, 0b101, 0b010],
+        'W' => [0b101, 0b101, 0b111, 0b111, 0b101],
+        'X' => [0b101, 0b101, 0b010, 0b101, 0b101],
+        'Y' => [0b101, 0b101, 0b010, 0b010, 0b010],
+        'Z' => [0b111, 0b001, 0b010, 0b100, 0b111],
+        '+' => [0b000, 0b010, 0b111, 0b010, 0b000],
+        '-' => [0b000, 0b000, 0b111, 0b000, 0b000],
+        '!' => [0b010, 0b010, 0b010, 0b000, 0b010],
+        '*' => [0b101, 0b010, 0b111, 0b010, 0b101],
+        '/' => [0b001, 0b001, 0b010, 0b100, 0b100],
+        '=' => [0b000, 0b111, 0b000, 0b111, 0b000],
+        ' ' => [0b000, 0b000, 0b000, 0b000, 0b000],
         _ => [0b111, 0b001, 0b010, 0b000, 0b010],
     }
 }
@@ -1297,11 +2088,58 @@ fn bitmap_glyph_3x5(ch: char) -> [u8; 5] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_cabo::{
-        CaboRules, PlayerRoundResult, PlayerTableView, RoundSummary, TurnStage, VisibleCardSlot,
+    use platform_core::{
+        PlayerInfo, PlayerRole, RoomCode, RoomSnapshot, RoomStatus, SceneSeat, SceneStanding,
+        VisualPackTheme,
     };
-    use platform_core::{PlayerInfo, PlayerRole, RoomCode, RoomSnapshot, RoomStatus};
     use std::collections::BTreeMap;
+
+    fn valid_tiny_1x1_png() -> Vec<u8> {
+        fn crc32(data: &[u8]) -> u32 {
+            let mut crc = 0xFFFF_FFFFu32;
+            for &b in data {
+                crc ^= b as u32;
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+                }
+            }
+            !crc
+        }
+        fn push_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(chunk_type);
+            out.extend_from_slice(data);
+            let mut crc_buf = Vec::with_capacity(4 + data.len());
+            crc_buf.extend_from_slice(chunk_type);
+            crc_buf.extend_from_slice(data);
+            out.extend_from_slice(&crc32(&crc_buf).to_be_bytes());
+        }
+        fn adler32(data: &[u8]) -> u32 {
+            let (mut a, mut b) = (1u32, 0u32);
+            for &byte in data {
+                a = (a + byte as u32) % 65521;
+                b = (b + a) % 65521;
+            }
+            (b << 16) | a
+        }
+
+        let mut png = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        // IHDR: 1x1, 8-bit RGBA
+        push_chunk(&mut png, b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
+        // Raw scanline: filter=0, R=255, G=0, B=0, A=255
+        let raw = [0u8, 255, 0, 0, 255];
+        // Uncompressed zlib stream wrapping raw scanline
+        let mut zlib = vec![0x78, 0x01, 0x01];
+        let len = raw.len() as u16;
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(&raw);
+        zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+        push_chunk(&mut png, b"IDAT", &zlib);
+        push_chunk(&mut png, b"IEND", &[]);
+        png
+    }
 
     fn sample_players(n: usize) -> Vec<PlayerInfo> {
         (0..n)
@@ -1317,141 +2155,479 @@ mod tests {
             .collect()
     }
 
+    fn sample_pack(id: &str, felt: Option<&str>, spot: Option<&str>) -> VisualPackSummary {
+        let mut cards = BTreeMap::new();
+        cards.insert("rank_7".to_owned(), format!("/packs/{id}/cards/rank_7.png"));
+        cards.insert("back".to_owned(), format!("/packs/{id}/cards/back.png"));
+        VisualPackSummary {
+            id: id.to_owned(),
+            name: format!("Pack {id}"),
+            author: "Tester".to_owned(),
+            version: "1.0.0".to_owned(),
+            description: "Test pack".to_owned(),
+            game_id: None,
+            cards,
+            sfx: BTreeMap::new(),
+            backdrop_url: None,
+            font_url: None,
+            css_url: None,
+            theme: Some(VisualPackTheme {
+                table_felt: felt.map(str::to_owned),
+                spotlight_tint: spot.map(str::to_owned),
+                ..default()
+            }),
+            strings: None,
+            preset_ids: Vec::new(),
+        }
+    }
+
     fn base_snapshot(
         status: RoomStatus,
         players: Vec<PlayerInfo>,
-        view: Option<CaboTvView>,
+        scene: Option<TableSceneSpec>,
+        active_pack: Option<VisualPackSummary>,
     ) -> TvSnapshot {
+        let visual_packs = active_pack.iter().cloned().collect();
+        let mut active_packs = BTreeMap::new();
+        if let Some(pack) = &active_pack {
+            active_packs.insert("skyjo".to_owned(), pack.id.clone());
+        }
         TvSnapshot {
             host_urls: vec!["http://192.168.1.10:8080".into()],
             mdns_url: Some("http://play.local:8080".into()),
             primary_join_url: "http://192.168.1.10:8080".into(),
             qr_svg: String::new(),
             room: RoomSnapshot {
-                room_code: RoomCode("CABO".into()),
+                room_code: RoomCode("PLAY".into()),
                 status,
-                selected_game_id: game_cabo::GAME_ID.into(),
+                selected_game_id: scene
+                    .as_ref()
+                    .map(|s| s.game_id.clone())
+                    .unwrap_or_else(|| "skyjo".to_owned()),
                 active_rules: BTreeMap::new(),
-                active_preset_id: Some("official-2nd-ed".into()),
+                active_preset_id: None,
+                active_packs,
+                max_seats: 8,
                 players,
                 spectators: Vec::new(),
             },
             game_catalog: Vec::new(),
             presets: Vec::new(),
-            active_game_view: view.map(|v| serde_json::to_value(v).expect("serialize view")),
+            visual_packs,
+            active_pack,
+            active_game_view: None,
+            table_scene: scene,
             recent_events: Vec::new(),
         }
     }
 
-    fn sample_cabo_view(phase: CaboPhase, players: &[PlayerInfo], face_up: bool) -> CaboTvView {
-        CaboTvView {
-            phase,
-            round_number: 1,
-            rules: CaboRules::default(),
-            deck_count: 42,
-            discard_top: Some(7),
-            discard_count: 2,
-            active_player_id: players[0].id.clone(),
-            turn_stage: TurnStage::ChooseAction,
-            cabo_caller_id: if matches!(phase, CaboPhase::Playing) {
-                Some(players[1].id.clone())
-            } else {
-                None
-            },
-            turns_remaining_after_cabo: None,
-            active_has_drawn_card: false,
-            drawn_from_discard: false,
-            drawn_discard_card: None,
-            pending_ability: None,
-            players: players
-                .iter()
-                .enumerate()
-                .map(|(idx, p)| PlayerTableView {
-                    id: p.id.clone(),
-                    name: p.name.clone(),
-                    avatar: p.avatar,
-                    is_bot: p.is_bot,
-                    cards: vec![
-                        VisibleCardSlot {
-                            face_up,
-                            value: face_up.then_some((idx * 2) as u8),
-                        };
-                        4
-                    ],
-                    total_score: (idx as u16) * 10,
-                    last_round_score: (idx as u16) * 5,
-                    resets_used: 0,
-                    called_cabo: idx == 1 && matches!(phase, CaboPhase::Playing),
-                    initial_peeks_done: 2,
-                    initial_ready: true,
-                })
-                .collect(),
-            last_round_summary: matches!(phase, CaboPhase::RoundEnd | CaboPhase::GameOver).then(
-                || RoundSummary {
-                    round_number: 1,
-                    cabo_caller: Some(players[0].id.clone()),
-                    cabo_success: Some(true),
-                    kamikaze_player: None,
-                    deck_depleted: false,
-                    player_results: players
-                        .iter()
-                        .enumerate()
-                        .map(|(idx, p)| PlayerRoundResult {
-                            player_id: p.id.clone(),
-                            name: p.name.clone(),
-                            cards: vec![1, 2, 3, 4],
-                            raw_sum: 10,
-                            round_delta: 10,
-                            reset_triggered: false,
-                            new_total: (idx as u16 + 1) * 10,
-                            is_winner: idx == 0,
-                        })
-                        .collect(),
-                },
-            ),
-            winner_ids: if matches!(phase, CaboPhase::GameOver) {
-                vec![players[0].id.clone()]
-            } else {
-                Vec::new()
-            },
+    #[test]
+    fn eight_seat_elliptical_ring_has_distinct_inward_facing_non_overlapping_seats() {
+        let poses: Vec<SeatPose> = (0..8).map(|i| compute_seat_pose(i, 8)).collect();
+        assert_eq!(poses.len(), 8);
+
+        for (i, pose) in poses.iter().enumerate() {
+            // Check exact ellipse equation for avatar anchor.
+            let norm = (pose.anchor_pos.x / AVATAR_RING_RADIUS_X).powi(2)
+                + (pose.anchor_pos.z / AVATAR_RING_RADIUS_Z).powi(2);
+            assert!((norm - 1.0).abs() < 1e-4, "seat {i} must lie on ellipse");
+
+            // Local +Z after rotating by yaw must point strictly toward table center.
+            let facing = Quat::from_rotation_y(pose.yaw) * Vec3::Z;
+            let to_center = Vec3::new(-pose.anchor_pos.x, 0.0, -pose.anchor_pos.z).normalize();
+            assert!(
+                facing.dot(to_center) > 0.999,
+                "seat {i} must face inward toward table center"
+            );
+
+            // Card anchor must lie inside table felt ellipse.
+            let card_norm = (pose.card_anchor_pos.x / TABLE_RADIUS_X).powi(2)
+                + (pose.card_anchor_pos.z / TABLE_RADIUS_Z).powi(2);
+            assert!(
+                card_norm < 0.60,
+                "seat {i} cards must stay cleanly inside table"
+            );
+
+            for (j, other) in poses.iter().enumerate() {
+                if i == j {
+                    continue;
+                }
+                let seat_dist = pose.anchor_pos.distance(other.anchor_pos);
+                assert!(
+                    seat_dist > 3.5,
+                    "seats {i} and {j} are too close: {seat_dist}"
+                );
+                let zone_dist = pose.card_anchor_pos.distance(other.card_anchor_pos);
+                assert!(
+                    zone_dist > 2.0,
+                    "card zones {i} and {j} are too close: {zone_dist}"
+                );
+            }
+        }
+
+        // Verify 8 seats each holding a 4-card Row have zero XZ overlap across ALL 32 cards.
+        let row_cards = vec![SceneCard::face_down(None); 4];
+        let mut all_row_placements = Vec::new();
+        for pose in &poses {
+            let p = compute_seat_card_placements(pose, SeatCardLayout::Row, &row_cards, 8);
+            all_row_placements.extend(p);
+        }
+        assert_eq!(all_row_placements.len(), 32);
+        for i in 0..all_row_placements.len() {
+            for j in (i + 1)..all_row_placements.len() {
+                let a = &all_row_placements[i];
+                let b = &all_row_placements[j];
+                let dist =
+                    Vec2::new(a.position.x - b.position.x, a.position.z - b.position.z).length();
+                let min_width = (CARD_WIDTH * a.scale.x + CARD_WIDTH * b.scale.x) * 0.5;
+                assert!(
+                    dist >= min_width,
+                    "row cards {i} and {j} overlap: dist={dist} < min={min_width}"
+                );
+            }
         }
     }
 
     #[test]
-    fn headless_ecs_spawns_updates_and_despawns_table_entities_across_phases() {
+    fn skyjo_4x3_grid_places_12_cards_in_3_rows_by_4_cols_without_overlap() {
+        let pose = compute_seat_pose(0, 8);
+        let cards: Vec<SceneCard> = (0..12)
+            .map(|i| SceneCard::face_up(format!("val_{i}"), i.to_string(), None, "#00c6ff", None))
+            .collect();
+        let placements = compute_seat_card_placements(
+            &pose,
+            SeatCardLayout::Grid { cols: 4, rows: 3 },
+            &cards,
+            8,
+        );
+        assert_eq!(placements.len(), 12);
+
+        // Project onto seat (right, forward) axes and confirm 4 distinct columns and 3 distinct rows.
+        let mut cols = Vec::new();
+        let mut rows = Vec::new();
+        for p in &placements {
+            let rel = p.position - pose.card_anchor_pos;
+            let c = (rel.dot(pose.right) * 100.0).round() as i32;
+            let r = (rel.dot(pose.forward) * 100.0).round() as i32;
+            if !cols.contains(&c) {
+                cols.push(c);
+            }
+            if !rows.contains(&r) {
+                rows.push(r);
+            }
+        }
+        assert_eq!(cols.len(), 4, "expected 4 distinct columns, got {cols:?}");
+        assert_eq!(rows.len(), 3, "expected 3 distinct rows, got {rows:?}");
+
+        // Verify zero pairwise overlap within the 12-card grid.
+        for i in 0..placements.len() {
+            for j in (i + 1)..placements.len() {
+                let a = &placements[i];
+                let b = &placements[j];
+                let rel = b.position - a.position;
+                let dx = rel.dot(pose.right).abs();
+                let dz = rel.dot(pose.forward).abs();
+                let min_dx = CARD_WIDTH * a.scale.x;
+                let min_dz = CARD_LENGTH * a.scale.z;
+                assert!(
+                    dx >= min_dx || dz >= min_dz,
+                    "grid cards {i} and {j} overlap: dx={dx}, dz={dz}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cabo_row_and_fan_and_stack_layouts_produce_valid_distinct_placements() {
+        let pose = compute_seat_pose(1, 4);
+        let cards = vec![SceneCard::face_down(None); 4];
+
+        let row = compute_seat_card_placements(&pose, SeatCardLayout::Row, &cards, 4);
+        assert_eq!(row.len(), 4);
+        let proj: Vec<f32> = row
+            .iter()
+            .map(|p| (p.position - pose.card_anchor_pos).dot(pose.right))
+            .collect();
+        assert!(proj.windows(2).all(|w| w[1] > w[0] + CARD_WIDTH * 0.99));
+
+        let fan = compute_seat_card_placements(&pose, SeatCardLayout::Fan, &cards, 4);
+        assert_eq!(fan.len(), 4);
+        assert!(
+            fan.windows(2).all(|w| w[1].position.y > w[0].position.y),
+            "fan cards should step upward to prevent Z-fighting"
+        );
+        assert_ne!(fan[0].rotation, fan[3].rotation);
+
+        let stack = compute_seat_card_placements(&pose, SeatCardLayout::Stack, &cards, 4);
+        assert_eq!(stack.len(), 4);
+        assert!(
+            stack.windows(2).all(|w| w[1].position.y > w[0].position.y),
+            "stack cards must climb vertically"
+        );
+    }
+
+    #[test]
+    fn wizard_center_trick_cards_layout_is_centered_and_non_overlapping() {
+        let trick: Vec<SceneCard> = (0..6)
+            .map(|i| {
+                SceneCard::face_up(format!("suit_{i}"), format!("W{i}"), None, "#7c3aed", None)
+            })
+            .collect();
+        let placements = compute_center_card_placements(&trick, true);
+        assert_eq!(placements.len(), 6);
+
+        let avg_x = placements.iter().map(|p| p.position.x).sum::<f32>() / placements.len() as f32;
+        assert!(
+            avg_x.abs() < 1e-4,
+            "center trick must be horizontally centered"
+        );
+        assert!(
+            placements.iter().all(|p| p.position.z > 0.0),
+            "center trick shifts forward clear of draw/discard piles"
+        );
+        for w in placements.windows(2) {
+            let dx = w[1].position.x - w[0].position.x;
+            assert!(
+                dx >= CARD_WIDTH * w[0].scale.x,
+                "adjacent trick cards overlap: dx={dx}"
+            );
+        }
+    }
+
+    #[test]
+    fn card_material_cache_decodes_png_caches_hits_falls_back_and_invalidates_on_pack_switch() {
+        let mut images = Assets::<Image>::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut cache = CardMaterialCache::default();
+
+        let pack_a = sample_pack("pack-a", Some("#114422"), Some("#ffd580"));
+        let png_bytes = valid_tiny_1x1_png();
+        assert!(
+            decode_pack_png(&png_bytes).is_some(),
+            "synthetic 1x1 PNG must decode"
+        );
+        assert!(decode_pack_png(b"not a png").is_none());
+        assert!(decode_pack_png(&[]).is_none());
+
+        assert!(decode_pack_png(&png_bytes[..16]).is_none());
+
+        let mut load_calls = 0usize;
+        let (handle_1, hit_1) = cache.get_or_insert_material(
+            Some(&pack_a),
+            "rank_7",
+            true,
+            "7",
+            None,
+            "#00c6ff",
+            &mut images,
+            &mut materials,
+            |pid, rel| {
+                load_calls += 1;
+                assert_eq!(pid, "pack-a");
+                assert_eq!(rel, "cards/rank_7.png");
+                Some(png_bytes.clone())
+            },
+        );
+        assert!(!hit_1);
+        assert_eq!(load_calls, 1);
+
+        // Second lookup is a cache hit and does not re-read from disk.
+        let (handle_2, hit_2) = cache.get_or_insert_material(
+            Some(&pack_a),
+            "rank_7",
+            true,
+            "7",
+            None,
+            "#00c6ff",
+            &mut images,
+            &mut materials,
+            |_, _| {
+                load_calls += 1;
+                Some(png_bytes.clone())
+            },
+        );
+        assert!(hit_2);
+        assert_eq!(load_calls, 1);
+        assert_eq!(handle_1, handle_2);
+
+        // Invalid PNG bytes fall back gracefully to procedural material without panicking.
+        let (fallback_handle, hit_fb) = cache.get_or_insert_material(
+            Some(&pack_a),
+            "back",
+            false,
+            "",
+            None,
+            "#2d3561",
+            &mut images,
+            &mut materials,
+            |_, _| Some(b"corrupt-png-bytes".to_vec()),
+        );
+        assert!(!hit_fb);
+        assert!(materials.get(&fallback_handle).is_some());
+        assert_eq!(cache.len(), 2);
+
+        // Switching active pack invalidates cached handles cleanly.
+        assert!(cache.sync_active_pack(Some("pack-b")));
+        assert!(cache.is_empty());
+        assert!(!cache.sync_active_pack(Some("pack-b")));
+    }
+
+    #[test]
+    fn theme_hex_parsing_and_studio_theme_reset_work_cleanly() {
+        assert_eq!(parse_hex_color("#0f0"), Some(Color::srgb_u8(0, 255, 0)));
+        assert_eq!(
+            parse_hex_color("#1a4d2e"),
+            Some(Color::srgb_u8(0x1a, 0x4d, 0x2e))
+        );
+        assert_eq!(
+            parse_hex_color("#ff8800cc"),
+            Some(Color::srgba_u8(0xff, 0x88, 0x00, 0xcc))
+        );
+        assert_eq!(parse_hex_color("1a4d2e"), None);
+        assert_eq!(parse_hex_color("#zzzzzz"), None);
+
+        let pack = sample_pack("emerald", Some("#1a4d2e"), Some("#ffe099"));
+        let resolved = resolve_studio_theme(Some(&pack));
+        assert_eq!(resolved.table_felt, Color::srgb_u8(0x1a, 0x4d, 0x2e));
+        assert_eq!(resolved.spotlight_tint, Color::srgb_u8(0xff, 0xe0, 0x99));
+
+        let reset = resolve_studio_theme(None);
+        assert_eq!(reset, ResolvedStudioTheme::default());
+    }
+
+    #[test]
+    fn headless_minimal_plugins_app_syncs_scenes_and_theme_without_panic() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         app.init_resource::<LatestTvState>();
-        app.add_systems(Update, sync_table_entities);
+        app.init_resource::<StudioThemeState>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.init_resource::<Assets<Image>>();
+        app.init_resource::<CardMaterialCache>();
+        app.add_systems(Update, (sync_studio_theme, sync_table_entities));
 
-        let players = sample_players(3);
-
-        // 1. Lobby: 3 seat avatars, 0 cards.
+        let felt_mat = app
+            .world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial {
+                base_color: DEFAULT_TABLE_FELT_COLOR,
+                ..default()
+            });
         app.world_mut()
-            .resource_mut::<LatestTvState>()
-            .apply_snapshot(base_snapshot(RoomStatus::Lobby, players.clone(), None));
-        app.update();
+            .spawn((MeshMaterial3d(felt_mat.clone()), TableFeltMarker));
+        app.world_mut().spawn((
+            SpotLight {
+                color: DEFAULT_SPOTLIGHT_COLOR,
+                ..default()
+            },
+            ActiveSeatSpotlight {
+                target_pos: Vec3::ZERO,
+            },
+        ));
+        app.world_mut().spawn((
+            DirectionalLight {
+                color: DEFAULT_KEY_LIGHT_COLOR,
+                ..default()
+            },
+            StudioKeyLight,
+        ));
 
-        let seats = app
-            .world_mut()
-            .query::<&SeatAvatarEntity>()
-            .iter(app.world())
-            .count();
-        let cards = app
-            .world_mut()
-            .query::<&TableCardEntity>()
-            .iter(app.world())
-            .count();
-        assert_eq!(seats, 3);
-        assert_eq!(cards, 0);
+        let players = sample_players(8);
+        let skyjo_scene = TableSceneSpec {
+            game_id: "skyjo".into(),
+            game_title: "Skyjo".into(),
+            phase_label: "Playing".into(),
+            banner_text: Some("FINAL ROUND".into()),
+            banner_accent_hex: Some("#ff6b6b".into()),
+            round_label: "Round 2".into(),
+            deck_count: 60,
+            deck_back_key: "back".into(),
+            discard_top: Some(SceneCard::face_up("val_5", "5", None, "#22c55e", None)),
+            discard_count: 8,
+            center_cards: vec![SceneCard::face_up("val_n2", "-2", None, "#3b82f6", None)],
+            seats: players
+                .iter()
+                .enumerate()
+                .map(|(i, p)| SceneSeat {
+                    player_id: p.id.clone(),
+                    name: p.name.clone(),
+                    avatar: p.avatar,
+                    is_bot: p.is_bot,
+                    connected: true,
+                    is_active: i == 0,
+                    is_highlighted: i == 3,
+                    status_badge: (i == 3).then(|| "FIRST OUT".to_owned()),
+                    score_label: format!("{} pts", i * 7),
+                    layout: SeatCardLayout::Grid { cols: 4, rows: 3 },
+                    cards: vec![SceneCard::face_down(Some(p.id.clone())); 12],
+                })
+                .collect(),
+            standings: vec![SceneStanding {
+                player_id: players[0].id.clone(),
+                name: players[0].name.clone(),
+                avatar: players[0].avatar,
+                score: 0,
+                delta_label: "+0".into(),
+                badge: "LEAD".into(),
+                is_winner: true,
+            }],
+            show_podium: false,
+            can_next_round: false,
+            match_over: false,
+            rule_summary: "Target 100 pts".into(),
+        };
 
-        // 2. InitialPeek: 3 seats, 1 deck + 1 discard + 3*4 player cards = 14 cards (all player cards face down).
+        let pack = sample_pack("forest", Some("#14532d"), Some("#fde68a"));
         app.world_mut()
             .resource_mut::<LatestTvState>()
             .apply_snapshot(base_snapshot(
                 RoomStatus::Playing,
                 players.clone(),
-                Some(sample_cabo_view(CaboPhase::InitialPeek, &players, false)),
+                Some(skyjo_scene),
+                Some(pack),
+            ));
+        app.update();
+
+        // 8 seats, 1 deck + 1 discard + 1 center card + 8*12 grid cards = 99 cards.
+        assert_eq!(
+            app.world_mut()
+                .query::<&SeatAvatarEntity>()
+                .iter(app.world())
+                .count(),
+            8
+        );
+        assert_eq!(
+            app.world_mut()
+                .query::<&TableCardEntity>()
+                .iter(app.world())
+                .count(),
+            99
+        );
+        assert_eq!(
+            app.world()
+                .resource::<Assets<StandardMaterial>>()
+                .get(&felt_mat)
+                .unwrap()
+                .base_color,
+            Color::srgb_u8(0x14, 0x53, 0x2d)
+        );
+        assert_eq!(
+            app.world_mut()
+                .query::<&SpotLight>()
+                .single(app.world())
+                .unwrap()
+                .color,
+            Color::srgb_u8(0xfd, 0xe6, 0x8a)
+        );
+
+        // Return to Lobby with no active pack -> theme resets to defaults and cards despawn cleanly.
+        app.world_mut()
+            .resource_mut::<LatestTvState>()
+            .apply_snapshot(base_snapshot(
+                RoomStatus::Lobby,
+                players[..3].to_vec(),
+                None,
+                None,
             ));
         app.update();
 
@@ -1467,96 +2643,23 @@ mod tests {
                 .query::<&TableCardEntity>()
                 .iter(app.world())
                 .count(),
-            14
-        );
-        assert!(
-            app.world_mut()
-                .query::<&TableCardEntity>()
-                .iter(app.world())
-                .filter(|c| matches!(c.zone, CardZone::PlayerSlot { .. }))
-                .all(|c| !c.face_up && c.value.is_none())
-        );
-
-        // 3. Playing (with CABO called on seat 1).
-        app.world_mut()
-            .resource_mut::<LatestTvState>()
-            .apply_snapshot(base_snapshot(
-                RoomStatus::Playing,
-                players.clone(),
-                Some(sample_cabo_view(CaboPhase::Playing, &players, false)),
-            ));
-        app.update();
-
-        let cabo_seats = app
-            .world_mut()
-            .query::<&SeatAvatarEntity>()
-            .iter(app.world())
-            .filter(|s| s.called_cabo)
-            .count();
-        assert_eq!(cabo_seats, 1);
-
-        // 4. RoundEnd: cards flip face up.
-        app.world_mut()
-            .resource_mut::<LatestTvState>()
-            .apply_snapshot(base_snapshot(
-                RoomStatus::Playing,
-                players.clone(),
-                Some(sample_cabo_view(CaboPhase::RoundEnd, &players, true)),
-            ));
-        app.update();
-
-        assert_eq!(
-            app.world_mut()
-                .query::<&TableCardEntity>()
-                .iter(app.world())
-                .count(),
-            14
-        );
-        assert!(
-            app.world_mut()
-                .query::<&TableCardEntity>()
-                .iter(app.world())
-                .filter(|c| matches!(c.zone, CardZone::PlayerSlot { .. }))
-                .all(|c| c.face_up && c.value.is_some())
-        );
-
-        // 5. GameOver -> still 3 seats, 14 cards face up.
-        app.world_mut()
-            .resource_mut::<LatestTvState>()
-            .apply_snapshot(base_snapshot(
-                RoomStatus::GameOver,
-                players.clone(),
-                Some(sample_cabo_view(CaboPhase::GameOver, &players, true)),
-            ));
-        app.update();
-        assert_eq!(
-            app.world_mut()
-                .query::<&TableCardEntity>()
-                .iter(app.world())
-                .count(),
-            14
-        );
-
-        // 6. Return to Lobby with 2 players: excess seat and all cards despawn cleanly.
-        let two_players = players[..2].to_vec();
-        app.world_mut()
-            .resource_mut::<LatestTvState>()
-            .apply_snapshot(base_snapshot(RoomStatus::Lobby, two_players, None));
-        app.update();
-
-        assert_eq!(
-            app.world_mut()
-                .query::<&SeatAvatarEntity>()
-                .iter(app.world())
-                .count(),
-            2
-        );
-        assert_eq!(
-            app.world_mut()
-                .query::<&TableCardEntity>()
-                .iter(app.world())
-                .count(),
             0
+        );
+        assert_eq!(
+            app.world()
+                .resource::<Assets<StandardMaterial>>()
+                .get(&felt_mat)
+                .unwrap()
+                .base_color,
+            DEFAULT_TABLE_FELT_COLOR
+        );
+        assert_eq!(
+            app.world_mut()
+                .query::<&SpotLight>()
+                .single(app.world())
+                .unwrap()
+                .color,
+            DEFAULT_SPOTLIGHT_COLOR
         );
     }
 }
