@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Releases and changelog entries are automated with [Release Please](https://github.com/googleapis/release-please-action).
 
+## [0.3.1](https://github.com/patrickdomnick/offline-gaming/compare/v0.3.0...v0.3.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **devx:** migrate deprecated `address` field to `addresses` in `crates/client-web/Trunk.toml` (trunk `0.22.3`)
+
+### Documentation
+
+* update `CONTRIBUTING.md` with cross-platform `cargo xtask` workflow, hot-reload/GPU tips, and optional local dev tools (`trunk`, `bacon`, `cargo-nextest`)
+
 ## [0.3.0](https://github.com/patrickdomnick/offline-gaming/compare/v0.2.0...v0.3.0) (2027-01-02)
 
 

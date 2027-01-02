@@ -2323,7 +2323,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "client-web"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "console_error_panic_hook",
  "futures-util",
@@ -3329,7 +3329,7 @@ dependencies = [
 
 [[package]]
 name = "game-cabo"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "platform-core",
  "rand 0.8.8",
@@ -3340,7 +3340,7 @@ dependencies = [
 
 [[package]]
 name = "game-exploding-kittens"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "platform-core",
  "rand 0.8.8",
@@ -3351,7 +3351,7 @@ dependencies = [
 
 [[package]]
 name = "game-flip7"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "platform-core",
  "rand 0.8.8",
@@ -3362,7 +3362,7 @@ dependencies = [
 
 [[package]]
 name = "game-flip7-vengeance"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "platform-core",
  "rand 0.8.8",
@@ -3373,7 +3373,7 @@ dependencies = [
 
 [[package]]
 name = "game-nope"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "platform-core",
  "rand 0.8.8",
@@ -3384,7 +3384,7 @@ dependencies = [
 
 [[package]]
 name = "game-skyjo"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "platform-core",
  "rand 0.8.8",
@@ -3395,7 +3395,7 @@ dependencies = [
 
 [[package]]
 name = "game-uno"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "platform-core",
  "rand 0.8.8",
@@ -3406,7 +3406,7 @@ dependencies = [
 
 [[package]]
 name = "game-wizard"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "platform-core",
  "rand 0.8.8",
@@ -3799,7 +3799,7 @@ dependencies = [
 
 [[package]]
 name = "host-headless"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "clap",
  "offline-gaming-server",
@@ -3811,7 +3811,7 @@ dependencies = [
 
 [[package]]
 name = "host-tv"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "bevy",
  "clap",
@@ -5413,7 +5413,7 @@ dependencies = [
 
 [[package]]
 name = "offline-gaming-server"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "directories",
@@ -5670,7 +5670,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "platform-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -8393,7 +8393,7 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 
 [[package]]
 name = "xtask"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "clap",
  "flate2",
