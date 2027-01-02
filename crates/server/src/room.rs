@@ -5,8 +5,8 @@ use platform_core::{
     PlayerRole, RoomCode, RoomSnapshot, RoomStatus, RulePreset, RuleValue, ServerMsg, SessionToken,
     SfxCue, TvSnapshot,
 };
-use rand::RngCore;
-use rand::rngs::OsRng;
+use rand::TryRng;
+use rand::rngs::SysRng;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1447,7 +1447,9 @@ fn pick_unused_avatar(participants: &[Participant], seq: u64) -> AvatarId {
 }
 
 fn next_seed() -> u64 {
-    OsRng.next_u64()
+    SysRng
+        .try_next_u64()
+        .expect("operating system random number generator failed")
 }
 
 /// Generates a random 4-letter uppercase room code (omitting ambiguous `I` and `O`).
@@ -1468,7 +1470,7 @@ pub fn generate_room_code(override_code: Option<&str>) -> RoomCode {
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
     let mut code = String::with_capacity(4);
     for _ in 0..4 {
-        let idx = (OsRng.next_u64() as usize) % ALPHABET.len();
+        let idx = (next_seed() as usize) % ALPHABET.len();
         code.push(ALPHABET[idx] as char);
     }
     RoomCode(code)

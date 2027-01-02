@@ -20,7 +20,6 @@ gloo-timers.workspace = true
 futures-util.workspace = true
 js-sys.workspace = true
 web-sys.workspace = true
-getrandom.workspace = true
 console_error_panic_hook.workspace = true
 serde.workspace = true
 serde_json.workspace = true
