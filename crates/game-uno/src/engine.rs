@@ -578,6 +578,25 @@ impl GameModule for UnoGame {
             .collect();
         let discard_top = discard_top.map(|c| c.with_highlighted(true));
 
+        let any_uno = state.hands.iter().any(|h| h.len() == 1);
+        let stage_mode = if show_podium {
+            platform_core::StageMode::RoundPodium
+        } else if state.pending_draw > 0 {
+            platform_core::StageMode::DuelFocus
+        } else {
+            platform_core::StageMode::TableRing
+        };
+        let tension_level = if state.pending_draw >= 6 {
+            95
+        } else if state.pending_draw >= 4 {
+            78
+        } else if any_uno {
+            84
+        } else if state.pending_draw >= 2 {
+            62
+        } else {
+            24
+        };
         TableSceneSpec {
             game_id: GAME_ID.to_owned(),
             game_title: "UNO".to_owned(),
@@ -596,9 +615,20 @@ impl GameModule for UnoGame {
             can_next_round: state.phase == UnoPhase::RoundEnd,
             match_over: state.phase == UnoPhase::GameOver,
             rule_summary,
-            current_player_id,
+            current_player_id: current_player_id.clone(),
             next_player_id,
             turn_direction,
+            stage_mode,
+            tension_level,
+            focus_player_id: current_player_id,
+            prompt_title: if state.pending_draw > 0 {
+                Some(format!("+{} STACK", state.pending_draw))
+            } else if any_uno {
+                Some("UNO ALERT".to_owned())
+            } else {
+                None
+            },
+            show_direction_ring: true,
             ..TableSceneSpec::default()
         }
     }

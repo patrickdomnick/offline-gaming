@@ -21,9 +21,9 @@ fn nope_card_meta(card: &NopeCard) -> (String, Option<String>, String) {
         } => (
             count.to_string(),
             Some(format!(
-                "{}/{}",
-                &color_a.upper_label()[..1],
-                &color_b.upper_label()[..1]
+                "{} / {}",
+                color_a.upper_label(),
+                color_b.upper_label()
             )),
             color_a.accent_hex().to_owned(),
         ),
@@ -324,6 +324,11 @@ fn NopePhoneView(state: AppState, view: NopePlayerView) -> impl IntoView {
                                                 disabled=!is_my_turn
                                                 on:click=move |_| {
                                                     state.play_cue(SfxCue::ButtonTap);
+                                                    state.send_presence(platform_core::PlayerPresence {
+                                                        activity: platform_core::PresenceActivity::HoldingCard,
+                                                        focused_card_index: Some(idx),
+                                                        ..Default::default()
+                                                    });
                                                     selected.update(|list| {
                                                         if let Some(pos) = list.iter().position(|&i| i == idx) {
                                                             list.remove(pos);
@@ -399,7 +404,7 @@ fn NopePhoneView(state: AppState, view: NopePlayerView) -> impl IntoView {
                                         type="button"
                                         class="btn btn-secondary btn-md"
                                         data-testid="nope-draw-btn"
-                                        disabled=!(is_my_turn && (must_draw || !view.drew_this_turn))
+                                        disabled=!(is_my_turn && must_draw)
                                         on:click=move |_| {
                                             selected.set(Vec::new());
                                             state.send_game_action(&NopeAction::DrawCard);

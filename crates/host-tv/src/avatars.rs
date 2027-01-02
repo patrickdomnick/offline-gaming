@@ -20,6 +20,12 @@ pub struct AvatarHandMarker {
     pub base_pos: Vec3,
 }
 
+/// Marker on an avatar's head pivot group so live gaze tracking rotates head, hair, hat & glasses together.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct AvatarHeadMarker {
+    pub owner_seat: usize,
+}
+
 /// Marker on a player's colored table mat / coaster resting in front of their seat.
 #[derive(Component, Debug, Clone)]
 pub struct SeatMatEntity {
@@ -251,10 +257,10 @@ pub fn attach_custom_seat_visuals(
             (),
         );
 
-        // Expressive hands that lean forward during active turn.
-        let hand_mesh = make_mesh(meshes, Sphere::new(0.088));
+        // Expressive grounded hands tucked nicely in front of torso, leaning forward during active turn.
+        let hand_mesh = make_mesh(meshes, Sphere::new(0.082));
         for side in [-1.0_f32, 1.0_f32] {
-            let base_pos = Vec3::new(side * 0.30, 0.90, 0.24);
+            let base_pos = Vec3::new(side * 0.25, 0.88, 0.20);
             ch.spawn((
                 Mesh3d(hand_mesh.clone()),
                 MeshMaterial3d(head_mat.clone()),
@@ -263,330 +269,327 @@ pub fn attach_custom_seat_visuals(
             ));
         }
 
-        // Customized head.
-        spawn_child_mesh(
-            ch,
-            head_mesh,
-            head_mat.clone(),
-            Transform::from_xyz(0.0, head_y, 0.0).with_scale(head_scale),
-            (),
-        );
-        // Cat ears for head_shape == 4.
-        if p.head_shape % 6 == 4 {
-            let ear_mesh = make_mesh(meshes, Cone::new(0.075, 0.16));
-            for side in [-1.0_f32, 1.0_f32] {
-                spawn_child_mesh(
-                    ch,
-                    ear_mesh.clone(),
-                    head_mat.clone(),
-                    Transform::from_xyz(side * 0.15, head_y + 0.22, 0.0)
-                        .with_rotation(Quat::from_rotation_z(-side * 0.28)),
-                    (),
-                );
-            }
-        }
-
-        // Faceplate / Selfie disc facing inward (+Z).
-        let face_mesh = make_mesh(meshes, Plane3d::new(Vec3::Z, Vec2::splat(0.165)));
-        spawn_child_mesh(
-            ch,
-            face_mesh,
-            face_mat,
-            Transform::from_xyz(0.0, head_y - 0.01, face_z_offset),
-            (),
-        );
-
-        // 3D Hair (`profile.hair` 1..5).
-        match p.hair % 6 {
-            1 => {
-                // Short cap
-                let m = make_mesh(meshes, Sphere::new(0.235));
-                spawn_child_mesh(
-                    ch,
-                    m,
-                    hair_mat,
-                    Transform::from_xyz(0.0, head_y + 0.08, -0.05)
-                        .with_scale(Vec3::new(1.02, 0.72, 1.0)),
-                    (),
-                );
-            }
-            2 => {
-                // Spiky
-                let spike = make_mesh(meshes, Cone::new(0.055, 0.16));
-                for (ox, tilt_z, tilt_x) in [
-                    (-0.12, 0.45, 0.15),
-                    (-0.05, 0.18, -0.1),
-                    (0.0, 0.0, 0.18),
-                    (0.06, -0.22, -0.12),
-                    (0.13, -0.48, 0.12),
-                ] {
+        // Head pivot group so gaze tracking turns head, face, hair, hat & glasses cleanly together!
+        ch.spawn((
+            Transform::from_xyz(0.0, head_y, 0.0),
+            Visibility::default(),
+            AvatarHeadMarker {
+                owner_seat: seat.seat_index,
+            },
+        ))
+        .with_children(|head| {
+            // Customized head centered at local origin.
+            spawn_child_mesh(
+                head,
+                head_mesh,
+                head_mat.clone(),
+                Transform::IDENTITY.with_scale(head_scale),
+                (),
+            );
+            // Cat ears for head_shape == 4.
+            if p.head_shape % 6 == 4 {
+                let ear_mesh = make_mesh(meshes, Cone::new(0.075, 0.16));
+                for side in [-1.0_f32, 1.0_f32] {
                     spawn_child_mesh(
-                        ch,
-                        spike.clone(),
-                        hair_mat.clone(),
-                        Transform::from_xyz(ox, head_y + 0.24, -0.02).with_rotation(
-                            Quat::from_rotation_z(tilt_z) * Quat::from_rotation_x(tilt_x),
-                        ),
+                        head,
+                        ear_mesh.clone(),
+                        head_mat.clone(),
+                        Transform::from_xyz(side * 0.15, 0.22, 0.0)
+                            .with_rotation(Quat::from_rotation_z(-side * 0.28)),
                         (),
                     );
                 }
             }
-            3 => {
-                // Bob sides
-                let crown = make_mesh(meshes, Sphere::new(0.235));
-                let side_m = make_mesh(meshes, Capsule3d::new(0.075, 0.20));
-                spawn_child_mesh(
-                    ch,
-                    crown,
-                    hair_mat.clone(),
-                    Transform::from_xyz(0.0, head_y + 0.07, -0.06)
-                        .with_scale(Vec3::new(1.05, 0.75, 1.0)),
-                    (),
-                );
-                for s in [-1.0_f32, 1.0_f32] {
-                    spawn_child_mesh(
-                        ch,
-                        side_m.clone(),
-                        hair_mat.clone(),
-                        Transform::from_xyz(s * 0.21, head_y - 0.02, -0.02),
-                        (),
-                    );
-                }
-            }
-            4 => {
-                // Curly puffs
-                let puff = make_mesh(meshes, Sphere::new(0.105));
-                for (ox, oy, oz) in [
-                    (-0.14, 0.19, -0.04),
-                    (0.0, 0.23, -0.04),
-                    (0.14, 0.19, -0.04),
-                    (-0.18, 0.08, -0.08),
-                    (0.18, 0.08, -0.08),
-                ] {
-                    spawn_child_mesh(
-                        ch,
-                        puff.clone(),
-                        hair_mat.clone(),
-                        Transform::from_xyz(ox, head_y + oy, oz),
-                        (),
-                    );
-                }
-            }
-            5 => {
-                // Ponytail
-                let crown = make_mesh(meshes, Sphere::new(0.225));
-                let tail = make_mesh(meshes, Capsule3d::new(0.065, 0.24));
-                spawn_child_mesh(
-                    ch,
-                    crown,
-                    hair_mat.clone(),
-                    Transform::from_xyz(0.0, head_y + 0.07, -0.05)
-                        .with_scale(Vec3::new(1.0, 0.72, 1.0)),
-                    (),
-                );
-                spawn_child_mesh(
-                    ch,
-                    tail,
-                    hair_mat,
-                    Transform::from_xyz(0.0, head_y - 0.04, -0.27)
-                        .with_rotation(Quat::from_rotation_x(-0.35)),
-                    (),
-                );
-            }
-            _ => {}
-        }
 
-        // 3D Hats (`profile.hat` 1..6).
-        match p.hat % 7 {
-            1 => {
-                // Cap + brim
-                let dome = make_mesh(meshes, Sphere::new(0.23));
-                let brim = make_mesh(meshes, Cuboid::new(0.28, 0.032, 0.20));
-                spawn_child_mesh(
-                    ch,
-                    dome,
-                    hat_accent_mat.clone(),
-                    Transform::from_xyz(0.0, head_y + 0.15, -0.01)
-                        .with_scale(Vec3::new(1.02, 0.56, 1.02)),
-                    (),
-                );
-                spawn_child_mesh(
-                    ch,
-                    brim,
-                    hat_accent_mat,
-                    Transform::from_xyz(0.0, head_y + 0.14, 0.21)
-                        .with_rotation(Quat::from_rotation_x(0.08)),
-                    (),
-                );
-            }
-            2 => {
-                // Beanie + pom
-                let beanie = make_mesh(meshes, Sphere::new(0.23));
-                let pom = make_mesh(meshes, Sphere::new(0.065));
-                spawn_child_mesh(
-                    ch,
-                    beanie,
-                    hat_accent_mat.clone(),
-                    Transform::from_xyz(0.0, head_y + 0.17, -0.01)
-                        .with_scale(Vec3::new(1.02, 0.76, 1.02)),
-                    (),
-                );
-                spawn_child_mesh(
-                    ch,
-                    pom,
-                    gold_mat.clone(),
-                    Transform::from_xyz(0.0, head_y + 0.36, -0.02),
-                    (),
-                );
-            }
-            3 => {
-                // Metallic crown
-                let band = make_built_mesh(
-                    meshes,
-                    Cylinder::new(0.185, 0.09).mesh().resolution(16).build(),
-                );
-                let tip = make_mesh(meshes, Cone::new(0.055, 0.12));
-                spawn_child_mesh(
-                    ch,
-                    band,
-                    gold_mat.clone(),
-                    Transform::from_xyz(0.0, head_y + 0.24, 0.0),
-                    (),
-                );
-                for i in 0..4 {
-                    let a = i as f32 * FRAC_PI_2;
+            // Smooth circular faceplate / selfie disc facing inward (+Z), NotShadowCaster so zero shadow acne!
+            let face_mesh = make_mesh(meshes, Circle::new(0.152));
+            head.spawn((
+                Mesh3d(face_mesh),
+                MeshMaterial3d(face_mat),
+                Transform::from_xyz(0.0, -0.01, face_z_offset - 0.012),
+                bevy::light::NotShadowCaster,
+            ));
+
+            // 3D Hair (`profile.hair` 1..5).
+            match p.hair % 6 {
+                1 => {
+                    let m = make_mesh(meshes, Sphere::new(0.235));
                     spawn_child_mesh(
-                        ch,
-                        tip.clone(),
+                        head,
+                        m,
+                        hair_mat,
+                        Transform::from_xyz(0.0, 0.08, -0.05)
+                            .with_scale(Vec3::new(1.02, 0.72, 1.0)),
+                        (),
+                    );
+                }
+                2 => {
+                    let spike = make_mesh(meshes, Cone::new(0.055, 0.16));
+                    for (ox, tilt_z, tilt_x) in [
+                        (-0.12, 0.45, 0.15),
+                        (-0.05, 0.18, -0.1),
+                        (0.0, 0.0, 0.18),
+                        (0.06, -0.22, -0.12),
+                        (0.13, -0.48, 0.12),
+                    ] {
+                        spawn_child_mesh(
+                            head,
+                            spike.clone(),
+                            hair_mat.clone(),
+                            Transform::from_xyz(ox, 0.24, -0.02).with_rotation(
+                                Quat::from_rotation_z(tilt_z) * Quat::from_rotation_x(tilt_x),
+                            ),
+                            (),
+                        );
+                    }
+                }
+                3 => {
+                    let crown = make_mesh(meshes, Sphere::new(0.235));
+                    let side_m = make_mesh(meshes, Capsule3d::new(0.075, 0.20));
+                    spawn_child_mesh(
+                        head,
+                        crown,
+                        hair_mat.clone(),
+                        Transform::from_xyz(0.0, 0.07, -0.06)
+                            .with_scale(Vec3::new(1.05, 0.75, 1.0)),
+                        (),
+                    );
+                    for s in [-1.0_f32, 1.0_f32] {
+                        spawn_child_mesh(
+                            head,
+                            side_m.clone(),
+                            hair_mat.clone(),
+                            Transform::from_xyz(s * 0.21, -0.02, -0.02),
+                            (),
+                        );
+                    }
+                }
+                4 => {
+                    let puff = make_mesh(meshes, Sphere::new(0.105));
+                    for (ox, oy, oz) in [
+                        (-0.14, 0.19, -0.04),
+                        (0.0, 0.23, -0.04),
+                        (0.14, 0.19, -0.04),
+                        (-0.18, 0.08, -0.08),
+                        (0.18, 0.08, -0.08),
+                    ] {
+                        spawn_child_mesh(
+                            head,
+                            puff.clone(),
+                            hair_mat.clone(),
+                            Transform::from_xyz(ox, oy, oz),
+                            (),
+                        );
+                    }
+                }
+                5 => {
+                    let crown = make_mesh(meshes, Sphere::new(0.225));
+                    let tail = make_mesh(meshes, Capsule3d::new(0.065, 0.24));
+                    spawn_child_mesh(
+                        head,
+                        crown,
+                        hair_mat.clone(),
+                        Transform::from_xyz(0.0, 0.07, -0.05).with_scale(Vec3::new(1.0, 0.72, 1.0)),
+                        (),
+                    );
+                    spawn_child_mesh(
+                        head,
+                        tail,
+                        hair_mat,
+                        Transform::from_xyz(0.0, -0.04, -0.27)
+                            .with_rotation(Quat::from_rotation_x(-0.35)),
+                        (),
+                    );
+                }
+                _ => {}
+            }
+
+            // 3D Hats (`profile.hat` 1..6).
+            match p.hat % 7 {
+                1 => {
+                    let dome = make_mesh(meshes, Sphere::new(0.23));
+                    let brim = make_mesh(meshes, Cuboid::new(0.28, 0.032, 0.20));
+                    spawn_child_mesh(
+                        head,
+                        dome,
+                        hat_accent_mat.clone(),
+                        Transform::from_xyz(0.0, 0.15, -0.01)
+                            .with_scale(Vec3::new(1.02, 0.56, 1.02)),
+                        (),
+                    );
+                    spawn_child_mesh(
+                        head,
+                        brim,
+                        hat_accent_mat,
+                        Transform::from_xyz(0.0, 0.14, 0.21)
+                            .with_rotation(Quat::from_rotation_x(0.08)),
+                        (),
+                    );
+                }
+                2 => {
+                    let beanie = make_mesh(meshes, Sphere::new(0.23));
+                    let pom = make_mesh(meshes, Sphere::new(0.065));
+                    spawn_child_mesh(
+                        head,
+                        beanie,
+                        hat_accent_mat.clone(),
+                        Transform::from_xyz(0.0, 0.17, -0.01)
+                            .with_scale(Vec3::new(1.02, 0.76, 1.02)),
+                        (),
+                    );
+                    spawn_child_mesh(
+                        head,
+                        pom,
                         gold_mat.clone(),
-                        Transform::from_xyz(a.sin() * 0.14, head_y + 0.32, a.cos() * 0.14),
+                        Transform::from_xyz(0.0, 0.36, -0.02),
                         (),
                     );
                 }
-            }
-            4 => {
-                // Top hat + ribbon
-                let brim = make_mesh(meshes, Cylinder::new(0.28, 0.035));
-                let cyl = make_mesh(meshes, Cylinder::new(0.165, 0.30));
-                let ribbon = make_mesh(meshes, Cylinder::new(0.172, 0.045));
-                spawn_child_mesh(
-                    ch,
-                    brim,
-                    dark_gloss_mat.clone(),
-                    Transform::from_xyz(0.0, head_y + 0.21, 0.0),
-                    (),
-                );
-                spawn_child_mesh(
-                    ch,
-                    cyl,
-                    dark_gloss_mat.clone(),
-                    Transform::from_xyz(0.0, head_y + 0.36, 0.0),
-                    (),
-                );
-                spawn_child_mesh(
-                    ch,
-                    ribbon,
-                    hat_accent_mat,
-                    Transform::from_xyz(0.0, head_y + 0.25, 0.0),
-                    (),
-                );
-            }
-            5 => {
-                // Wizard hat
-                let brim = make_mesh(meshes, Cylinder::new(0.32, 0.03));
-                let cone = make_mesh(meshes, Cone::new(0.19, 0.44));
-                let wiz_mat = materials.add(StandardMaterial {
-                    base_color: Color::srgb(0.32, 0.20, 0.68),
-                    perceptual_roughness: 0.42,
-                    ..default()
-                });
-                spawn_child_mesh(
-                    ch,
-                    brim,
-                    wiz_mat.clone(),
-                    Transform::from_xyz(0.0, head_y + 0.20, 0.0),
-                    (),
-                );
-                spawn_child_mesh(
-                    ch,
-                    cone,
-                    wiz_mat,
-                    Transform::from_xyz(0.0, head_y + 0.42, -0.02)
-                        .with_rotation(Quat::from_rotation_x(-0.14)),
-                    (),
-                );
-            }
-            6 => {
-                // Floating gold halo
-                spawn_child_mesh(
-                    ch,
-                    assets.halo_mesh.clone(),
-                    gold_mat.clone(),
-                    Transform::from_xyz(0.0, head_y + 0.36, 0.0).with_scale(Vec3::splat(0.76)),
-                    (),
-                );
-            }
-            _ => {}
-        }
-
-        // 3D Glasses (`profile.glasses` 1..4) or bot visor fallback.
-        match p.glasses % 5 {
-            1 => {
-                let rim = make_mesh(meshes, Torus::new(0.052, 0.068));
-                for s in [-1.0_f32, 1.0_f32] {
+                3 => {
+                    let band = make_built_mesh(
+                        meshes,
+                        Cylinder::new(0.185, 0.09).mesh().resolution(16).build(),
+                    );
+                    let tip = make_mesh(meshes, Cone::new(0.055, 0.12));
                     spawn_child_mesh(
-                        ch,
-                        rim.clone(),
+                        head,
+                        band,
                         gold_mat.clone(),
-                        Transform::from_xyz(s * 0.068, head_y + 0.015, face_z_offset + 0.022)
+                        Transform::from_xyz(0.0, 0.24, 0.0),
+                        (),
+                    );
+                    for i in 0..4 {
+                        let a = i as f32 * FRAC_PI_2;
+                        spawn_child_mesh(
+                            head,
+                            tip.clone(),
+                            gold_mat.clone(),
+                            Transform::from_xyz(a.sin() * 0.14, 0.32, a.cos() * 0.14),
+                            (),
+                        );
+                    }
+                }
+                4 => {
+                    let brim = make_mesh(meshes, Cylinder::new(0.28, 0.035));
+                    let cyl = make_mesh(meshes, Cylinder::new(0.165, 0.30));
+                    let ribbon = make_mesh(meshes, Cylinder::new(0.172, 0.045));
+                    spawn_child_mesh(
+                        head,
+                        brim,
+                        dark_gloss_mat.clone(),
+                        Transform::from_xyz(0.0, 0.21, 0.0),
+                        (),
+                    );
+                    spawn_child_mesh(
+                        head,
+                        cyl,
+                        dark_gloss_mat.clone(),
+                        Transform::from_xyz(0.0, 0.36, 0.0),
+                        (),
+                    );
+                    spawn_child_mesh(
+                        head,
+                        ribbon,
+                        hat_accent_mat,
+                        Transform::from_xyz(0.0, 0.25, 0.0),
+                        (),
+                    );
+                }
+                5 => {
+                    let brim = make_mesh(meshes, Cylinder::new(0.32, 0.03));
+                    let cone = make_mesh(meshes, Cone::new(0.19, 0.44));
+                    let wiz_mat = materials.add(StandardMaterial {
+                        base_color: Color::srgb(0.32, 0.20, 0.68),
+                        perceptual_roughness: 0.42,
+                        ..default()
+                    });
+                    spawn_child_mesh(
+                        head,
+                        brim,
+                        wiz_mat.clone(),
+                        Transform::from_xyz(0.0, 0.20, 0.0),
+                        (),
+                    );
+                    spawn_child_mesh(
+                        head,
+                        cone,
+                        wiz_mat,
+                        Transform::from_xyz(0.0, 0.42, -0.02)
+                            .with_rotation(Quat::from_rotation_x(-0.14)),
+                        (),
+                    );
+                }
+                6 => {
+                    spawn_child_mesh(
+                        head,
+                        assets.halo_mesh.clone(),
+                        gold_mat.clone(),
+                        Transform::from_xyz(0.0, 0.36, 0.0).with_scale(Vec3::splat(0.76)),
+                        (),
+                    );
+                }
+                _ => {}
+            }
+
+            // 3D Glasses (`profile.glasses` 1..4) or bot visor fallback.
+            match p.glasses % 5 {
+                1 => {
+                    let rim = make_mesh(meshes, Torus::new(0.052, 0.068));
+                    for s in [-1.0_f32, 1.0_f32] {
+                        spawn_child_mesh(
+                            head,
+                            rim.clone(),
+                            gold_mat.clone(),
+                            Transform::from_xyz(s * 0.068, 0.015, face_z_offset + 0.022)
+                                .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+                            (),
+                        );
+                    }
+                }
+                2 => {
+                    let shades = make_mesh(meshes, Cuboid::new(0.24, 0.075, 0.04));
+                    spawn_child_mesh(
+                        head,
+                        shades,
+                        dark_gloss_mat,
+                        Transform::from_xyz(0.0, 0.015, face_z_offset + 0.024),
+                        (),
+                    );
+                }
+                3 => {
+                    spawn_child_mesh(
+                        head,
+                        assets.bot_visor_mesh.clone(),
+                        assets.bot_visor_mat.clone(),
+                        Transform::from_xyz(0.0, 0.015, face_z_offset + 0.018),
+                        (),
+                    );
+                }
+                4 => {
+                    let mono = make_mesh(meshes, Torus::new(0.055, 0.072));
+                    spawn_child_mesh(
+                        head,
+                        mono,
+                        gold_mat,
+                        Transform::from_xyz(0.07, 0.015, face_z_offset + 0.024)
                             .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
                         (),
                     );
                 }
-            }
-            2 => {
-                let shades = make_mesh(meshes, Cuboid::new(0.24, 0.075, 0.04));
-                spawn_child_mesh(
-                    ch,
-                    shades,
-                    dark_gloss_mat,
-                    Transform::from_xyz(0.0, head_y + 0.015, face_z_offset + 0.024),
-                    (),
-                );
-            }
-            3 => {
-                spawn_child_mesh(
-                    ch,
-                    assets.bot_visor_mesh.clone(),
-                    assets.bot_visor_mat.clone(),
-                    Transform::from_xyz(0.0, head_y + 0.015, face_z_offset + 0.018),
-                    (),
-                );
-            }
-            4 => {
-                let mono = make_mesh(meshes, Torus::new(0.055, 0.072));
-                spawn_child_mesh(
-                    ch,
-                    mono,
-                    gold_mat,
-                    Transform::from_xyz(0.07, head_y + 0.015, face_z_offset + 0.024)
-                        .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
-                    (),
-                );
-            }
-            _ => {
-                if seat.is_bot {
-                    spawn_child_mesh(
-                        ch,
-                        assets.bot_visor_mesh.clone(),
-                        assets.bot_visor_mat.clone(),
-                        Transform::from_xyz(0.0, head_y + 0.015, face_z_offset + 0.012)
-                            .with_rotation(Quat::from_rotation_y(PI * 0.0)),
-                        (),
-                    );
+                _ => {
+                    if seat.is_bot {
+                        spawn_child_mesh(
+                            head,
+                            assets.bot_visor_mesh.clone(),
+                            assets.bot_visor_mat.clone(),
+                            Transform::from_xyz(0.0, 0.015, face_z_offset + 0.012)
+                                .with_rotation(Quat::from_rotation_y(PI * 0.0)),
+                            (),
+                        );
+                    }
                 }
             }
-        }
+        });
 
         // Active-turn overhead halo & highlight beacon.
         ch.spawn((

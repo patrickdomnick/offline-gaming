@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Releases and changelog entries are automated with [Release Please](https://github.com/googleapis/release-please-action).
 
+## [0.6.0](https://github.com/patrickdomnick/offline-gaming/compare/v0.5.0...v0.6.0) (2027-01-02)
+
+
+### Features
+
+* **platform-core,server,client-web:** add backward-compatible `TableScene` stage modes (`StageMode`, `tension_level`, `focus_player_id`, `secondary_player_id`, `prompt_title`, `prompt_detail`, `trump_card`, `show_direction_ring`, `SceneCard::secondary_accent_hex`) and purely diegetic real-time player presence (`PresenceActivity`, `ClientMsg::Presence`, `ServerMsg::PresenceUpdate`, plus synthetic AI thinking beats)
+* **host-tv:** add `director.rs` (visible-arc 1–4p seating, Smart Hero Framing camera, `ActiveHeroGrid`, `EscalationLane`, upright held `Fan` hands with ornate backs, upright `TrumpStand`), `vfx.rs` (floating spotlight dust motes and SFX-driven 3D particle bursts), `Hdr` + `Bloom` + `TonyMcMapface` + 4× MSAA rendering, avatar gaze tracking (`AvatarHeadMarker`) with flush `NotShadowCaster` faceplates, tension-driven chiaroscuro lighting, secondary target spotlight + reticle, Living 3D Lobby compact right rail, and procedural filtered-noise cardstock/explosion/ambience Foley (`audio.rs`)
+* **games,client-web:** emit `StageMode` and `tension_level` across all 8 game crates (`cabo`, `skyjo`, `uno`, `nope`, `flip7`, `flip7-vengeance`, `exploding-kittens`, `wizard`), add full-bleed color tiles & dual-color splits, Skyjo passive opponent glance drawer, Wizard dedicated upright trump stand, and refreshed E2E screenshots
+* **xtask,devx:** add hardware-aware `cargo xtask build-local`, GPU `doctor`, `test-kit`, `scripts/kit.ps1`, and `tests/e2e/playtest-sandbox.mjs`
+
+### Bug Fixes
+
+* **game-skyjo:** stop leaking secret `DrawDeck` card face values in TV `TableScene` and fix `val_`→`card_key` mismatch
+* **game-flip7,game-flip7-vengeance:** restore distinct `FROZEN` badge, highlight target players on Freeze/Flip 3, and surface `forced_draw_remaining`
+* **game-exploding-kittens:** filter eliminated seats from target selectors, fix `is_my_turn` sub-phase phone controls, and fix singular/plural copy
+* **game-nope:** fix illegal `Draw (+N)` enablement when a player can play, show hand counts and dual-color labels, and disable direction ring
+* **game-wizard,game-uno:** fix Wizard Juggler/Cloud suit-picker trigger and UNO `WILD` badge clipping / `call_uno` consistency
+* **host-tv,e2e:** remove noisy `ContactShadows` causing checkerboard acne on GTX 1650, sanitize unsupported Unicode glyphs in Bevy UI, and add `rustlib` to Windows `PATH` in `tests/e2e/run-tv-gpu-e2e.mjs`
+
 ## [0.5.0](https://github.com/patrickdomnick/offline-gaming/compare/v0.4.1...v0.5.0) (2027-01-02)
 
 

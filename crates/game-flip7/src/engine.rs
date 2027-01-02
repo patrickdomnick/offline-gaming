@@ -537,21 +537,31 @@ impl GameModule for Flip7Game {
                     || state
                         .pending_action
                         .as_ref()
-                        .is_some_and(|pending| pending.source_idx == idx);
-                let status_badge = match status {
-                    PlayerRoundStatus::Active => None,
-                    PlayerRoundStatus::Stayed => Some("STAYED".to_owned()),
-                    PlayerRoundStatus::Busted => Some("BUSTED".to_owned()),
-                    PlayerRoundStatus::FlipSeven => Some("FLIP 7!".to_owned()),
+                        .is_some_and(|pending| pending.valid_target_indices.contains(&idx));
+                let status_badge = if state.frozen[idx] && status == PlayerRoundStatus::Stayed {
+                    Some("FROZEN".to_owned())
+                } else {
+                    match status {
+                        PlayerRoundStatus::Active => None,
+                        PlayerRoundStatus::Stayed => Some("STAYED".to_owned()),
+                        PlayerRoundStatus::Busted => Some("BUSTED".to_owned()),
+                        PlayerRoundStatus::FlipSeven => Some("FLIP 7!".to_owned()),
+                    }
                 };
+                let distinct_nums =
+                    calculate_hand_score(&state.hands[idx], false, state.rules.flip7_bonus)
+                        .distinct_numbers;
                 let score_label = if state.phase == Flip7Phase::Playing {
                     if status == PlayerRoundStatus::Busted {
-                        format!("{} pts (BUST)", state.total_scores[idx])
+                        format!("{} pts · BUST", state.total_scores[idx])
                     } else {
                         let live =
                             calculate_hand_score(&state.hands[idx], false, state.rules.flip7_bonus)
                                 .total;
-                        format!("{} pts (+{live})", state.total_scores[idx])
+                        format!(
+                            "{} pts (+{live}) · {distinct_nums}/7",
+                            state.total_scores[idx]
+                        )
                     }
                 } else {
                     format!("{} pts", state.total_scores[idx])
@@ -669,6 +679,29 @@ impl GameModule for Flip7Game {
             })
             .collect();
 
+        let show_podium = matches!(state.phase, Flip7Phase::RoundEnd | Flip7Phase::GameOver);
+        let max_unique = state
+            .hands
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| state.statuses[*i] == PlayerRoundStatus::Active)
+            .map(|(_, h)| calculate_hand_score(h, false, state.rules.flip7_bonus).distinct_numbers)
+            .max()
+            .unwrap_or(0);
+        let stage_mode = if show_podium {
+            platform_core::StageMode::RoundPodium
+        } else if state.pending_action.is_some() {
+            platform_core::StageMode::DuelFocus
+        } else {
+            platform_core::StageMode::EscalationLane
+        };
+        let tension_level = match max_unique {
+            0..=2 => 18,
+            3 => 36,
+            4 => 56,
+            5 => 76,
+            _ => 95,
+        };
         TableSceneSpec {
             game_id: GAME_ID.to_owned(),
             game_title: "Flip 7".to_owned(),
@@ -683,13 +716,17 @@ impl GameModule for Flip7Game {
             center_cards,
             seats,
             standings,
-            show_podium: matches!(state.phase, Flip7Phase::RoundEnd | Flip7Phase::GameOver),
+            show_podium,
             can_next_round: state.phase == Flip7Phase::RoundEnd,
             match_over: state.phase == Flip7Phase::GameOver,
             rule_summary,
-            current_player_id,
+            current_player_id: current_player_id.clone(),
             next_player_id,
             turn_direction: platform_core::TurnDirection::Clockwise,
+            stage_mode,
+            tension_level,
+            focus_player_id: current_player_id,
+            show_direction_ring: false,
             ..TableSceneSpec::default()
         }
     }

@@ -8,7 +8,7 @@ use platform_core::{PlayerId, SfxCue};
 fn card_sublabel(card: &UnoCardView) -> Option<String> {
     match (card.color, card.kind) {
         (Some(c), _) => Some(c.display_name().to_uppercase()),
-        (None, UnoCardKind::Wild) => Some("CHOOSE COLOR".to_owned()),
+        (None, UnoCardKind::Wild) => Some("WILD".to_owned()),
         (None, UnoCardKind::WildDrawFour) => Some("WILD +4".to_owned()),
         _ => None,
     }
@@ -408,20 +408,36 @@ fn UnoPhoneView(state: AppState, view: UnoPlayerView) -> impl IntoView {
                                                         class=cls
                                                         data-testid=test_id
                                                         disabled=!(can_play || can_jump)
+                                                        on:pointerenter=move |_| {
+                                                            if can_play || can_jump {
+                                                                state.send_presence(platform_core::PlayerPresence {
+                                                                    activity: platform_core::PresenceActivity::BrowsingHand,
+                                                                    focused_card_index: Some(idx),
+                                                                    ..Default::default()
+                                                                });
+                                                            }
+                                                        }
                                                         on:click=move |_| {
                                                             state.play_cue(SfxCue::ButtonTap);
                                                             if can_jump {
                                                                 state.send_game_action(&UnoAction::JumpIn { card_index: idx });
                                                             } else if is_wild || is_seven_swap {
+                                                                state.send_presence(platform_core::PlayerPresence {
+                                                                    activity: platform_core::PresenceActivity::HoldingCard,
+                                                                    focused_card_index: Some(idx),
+                                                                    ..Default::default()
+                                                                });
                                                                 pending_card_idx.set(Some(idx));
                                                                 pending_color.set(None);
                                                             } else {
+                                                                let call_uno = call_uno_with_play.get_untracked();
+                                                                call_uno_with_play.set(false);
                                                                 pending_card_idx.set(None);
                                                                 state.send_game_action(&UnoAction::PlayCard {
                                                                     card_index: idx,
                                                                     chosen_color: None,
                                                                     swap_target: None,
-                                                                    call_uno: false,
+                                                                    call_uno,
                                                                 });
                                                             }
                                                         }

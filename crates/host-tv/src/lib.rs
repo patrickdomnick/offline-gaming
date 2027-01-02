@@ -9,6 +9,7 @@ pub mod audio;
 pub mod avatars;
 pub mod bridge;
 pub mod choreography;
+pub mod director;
 pub mod gamepad;
 pub mod graphics;
 pub mod qr;
@@ -17,11 +18,12 @@ pub mod settings;
 pub mod textures;
 pub mod themes;
 pub mod ui;
+pub mod vfx;
 
 use bevy::app::ScheduleRunnerPlugin;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
-use bridge::{LatestTvState, ServerBridge, SfxCueMessage, poll_server_state};
+use bridge::{LatestPresenceState, LatestTvState, ServerBridge, SfxCueMessage, poll_server_state};
 use graphics::{
     GraphicsPreference, GraphicsSettings, add_optional_solari_plugins, probe_render_capabilities,
 };
@@ -146,6 +148,7 @@ pub fn run_headless(server: ThreadedServer, graphics_pref: GraphicsPreference) {
     app.insert_resource(GraphicsSettings::new(graphics_pref));
     app.init_resource::<StudioThemeState>();
     app.insert_resource(LatestTvState::from_snapshot(initial_snapshot));
+    app.init_resource::<LatestPresenceState>();
     app.insert_resource(ServerBridge::new(server));
     app.add_systems(
         Update,
@@ -223,13 +226,17 @@ pub fn run_windowed(
     app.init_resource::<avatars::AvatarPortraitCache>();
     app.init_resource::<choreography::ChoreographyState>();
     app.insert_resource(LatestTvState::from_snapshot(initial_snapshot));
+    app.init_resource::<LatestPresenceState>();
     app.insert_resource(ServerBridge::new(server));
     app.init_resource::<QrTextureCache>();
     app.init_resource::<TvUiState>();
 
     audio::register_audio(&mut app);
 
-    app.add_systems(Startup, (setup_studio_scene, setup_tv_ui));
+    app.add_systems(
+        Startup,
+        (setup_studio_scene, setup_tv_ui, vfx::setup_studio_vfx),
+    );
     app.add_systems(
         Update,
         (
@@ -245,6 +252,8 @@ pub fn run_windowed(
                 .after(poll_server_state)
                 .after(sync_table_entities),
             choreography::animate_flying_cards.after(choreography::drive_card_choreography),
+            vfx::spawn_sfx_vfx_bursts.after(poll_server_state),
+            vfx::animate_studio_vfx.after(vfx::spawn_sfx_vfx_bursts),
             animate_studio_entities
                 .after(sync_table_entities)
                 .after(sync_studio_theme)
@@ -363,6 +372,7 @@ mod tests {
         app.init_resource::<avatars::AvatarPortraitCache>();
         app.init_resource::<choreography::ChoreographyState>();
         app.insert_resource(LatestTvState::from_snapshot(initial_snapshot));
+        app.init_resource::<LatestPresenceState>();
         app.insert_resource(ServerBridge::new(server));
         app.init_resource::<QrTextureCache>();
         app.init_resource::<TvUiState>();
@@ -382,6 +392,8 @@ mod tests {
                     .after(poll_server_state)
                     .after(sync_table_entities),
                 choreography::animate_flying_cards.after(choreography::drive_card_choreography),
+                vfx::spawn_sfx_vfx_bursts.after(poll_server_state),
+                vfx::animate_studio_vfx.after(vfx::spawn_sfx_vfx_bursts),
                 animate_studio_entities
                     .after(sync_table_entities)
                     .after(sync_studio_theme)

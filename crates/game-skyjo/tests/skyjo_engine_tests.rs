@@ -762,7 +762,9 @@ fn privacy_stripping_and_serde_round_trips() {
     assert!(tv_view.active_has_drawn_card);
     assert!(!tv_view.drawn_from_discard);
     assert_eq!(tv_view.drawn_discard_card, None);
-    assert!(scene.center_cards.is_empty());
+    assert_eq!(scene.center_cards.len(), 1);
+    assert!(!scene.center_cards[0].face_up);
+    assert_eq!(scene.center_cards[0].card_key, "back");
 
     // Cleared and hidden slots NEVER leak values
     for view_players in [

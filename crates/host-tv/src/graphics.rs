@@ -372,27 +372,41 @@ pub fn add_optional_solari_plugins(app: &mut App, preference: GraphicsPreference
     let _ = (app, preference);
 }
 
-/// Applies the active [`GraphicsTier`] to the 3D camera entity (Contact Shadows / Solari RT).
+/// Applies the active [`GraphicsTier`] to the 3D camera entity (HDR + Bloom + Tonemapping / MSAA / Solari RT).
 pub fn apply_camera_tier(
     commands: &mut Commands,
     camera_entity: Entity,
     tier: GraphicsTier,
     solari_available: bool,
 ) {
+    let mut bloom = bevy::post_process::bloom::Bloom::NATURAL;
+    bloom.intensity = 0.18;
+
     match tier {
-        GraphicsTier::Low | GraphicsTier::Medium => {
-            commands
-                .entity(camera_entity)
-                .remove::<bevy::pbr::ContactShadows>();
+        GraphicsTier::Low => {
+            commands.entity(camera_entity).remove::<(
+                bevy::pbr::ContactShadows,
+                bevy::post_process::bloom::Bloom,
+                bevy::camera::Hdr,
+            )>();
+            commands.entity(camera_entity).insert(Msaa::Off);
             #[cfg(feature = "solari")]
             commands
                 .entity(camera_entity)
                 .remove::<bevy::solari::prelude::SolariLighting>();
         }
-        GraphicsTier::High => {
+        GraphicsTier::Medium | GraphicsTier::High => {
+            // Avoid aggressive default screen-space ContactShadows which caused checkerboard dither
+            // acne across curved avatar bodies and thick deck stacks on GTX 1650.
             commands
                 .entity(camera_entity)
-                .insert(bevy::pbr::ContactShadows::default());
+                .remove::<bevy::pbr::ContactShadows>();
+            commands.entity(camera_entity).insert((
+                bevy::camera::Hdr,
+                bevy::core_pipeline::tonemapping::Tonemapping::TonyMcMapface,
+                bloom,
+                Msaa::Sample4,
+            ));
             #[cfg(feature = "solari")]
             commands
                 .entity(camera_entity)
@@ -401,7 +415,7 @@ pub fn apply_camera_tier(
         GraphicsTier::SolariPathTracing => {
             commands
                 .entity(camera_entity)
-                .remove::<bevy::pbr::ContactShadows>();
+                .remove::<(bevy::pbr::ContactShadows, bevy::post_process::bloom::Bloom)>();
             #[cfg(feature = "solari")]
             if solari_available {
                 commands.entity(camera_entity).insert((

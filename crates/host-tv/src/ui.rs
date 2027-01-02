@@ -180,14 +180,15 @@ pub fn setup_tv_ui(mut commands: Commands) {
             Pickable::IGNORE,
         ))
         .with_children(|root| {
-            // === TOP BAR ===
+            // === TOP BAR (razor-thin single-line header) ===
             root.spawn((
                 Node {
                     width: Val::Percent(100.0),
                     flex_direction: FlexDirection::Row,
                     justify_content: JustifyContent::SpaceBetween,
                     align_items: AlignItems::Center,
-                    column_gap: Val::Px(12.0),
+                    column_gap: Val::Px(10.0),
+                    flex_wrap: FlexWrap::NoWrap,
                     ..default()
                 },
                 Pickable::IGNORE,
@@ -198,25 +199,26 @@ pub fn setup_tv_ui(mut commands: Commands) {
                     Node {
                         flex_direction: FlexDirection::Row,
                         align_items: AlignItems::Center,
-                        column_gap: Val::Px(12.0),
-                        padding: UiRect::axes(Val::Px(16.0), Val::Px(9.0)),
-                        border: UiRect::all(Val::Px(1.5)),
-                        border_radius: BorderRadius::px(12.0, 12.0, 12.0, 12.0),
+                        column_gap: Val::Px(10.0),
+                        padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
+                        border: UiRect::all(Val::Px(1.2)),
+                        border_radius: BorderRadius::px(999.0, 999.0, 999.0, 999.0),
+                        flex_shrink: 0.0,
                         ..default()
                     },
-                    BackgroundColor(PANEL_BG),
+                    BackgroundColor(Color::srgba(0.035, 0.04, 0.10, 0.78)),
                     BorderColor::all(CYAN_BORDER),
                 ))
                 .with_children(|p| {
                     p.spawn((
                         Text::new("OFFLINE ARENA"),
-                        TextFont::from_font_size(17.0),
+                        TextFont::from_font_size(14.5),
                         TextColor(TEXT_PRIMARY),
                         TopBrandText,
                     ));
                     p.spawn((
-                        Text::new("ROOM ----"),
-                        TextFont::from_font_size(15.0),
+                        Text::new("----"),
+                        TextFont::from_font_size(13.5),
                         TextColor(GOLD_ACCENT),
                         TopRoomCodeText,
                     ));
@@ -225,29 +227,31 @@ pub fn setup_tv_ui(mut commands: Commands) {
                 // Center phase/status pill
                 bar.spawn((
                     Node {
-                        padding: UiRect::axes(Val::Px(18.0), Val::Px(9.0)),
-                        border: UiRect::all(Val::Px(1.5)),
-                        border_radius: BorderRadius::px(12.0, 12.0, 12.0, 12.0),
+                        padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
+                        border: UiRect::all(Val::Px(1.2)),
+                        border_radius: BorderRadius::px(999.0, 999.0, 999.0, 999.0),
+                        flex_shrink: 1.0,
                         ..default()
                     },
-                    BackgroundColor(PANEL_BG),
+                    BackgroundColor(Color::srgba(0.035, 0.04, 0.10, 0.78)),
                     BorderColor::all(MAGENTA_BORDER),
                 ))
                 .with_children(|p| {
                     p.spawn((
                         Text::new("LOBBY - SCAN QR TO JOIN"),
-                        TextFont::from_font_size(16.0),
+                        TextFont::from_font_size(13.5),
                         TextColor(TEXT_PRIMARY),
                         TopStatusText,
                     ));
                 });
 
-                // Right controls
+                // Right compact controls
                 bar.spawn((
                     Node {
                         flex_direction: FlexDirection::Row,
                         align_items: AlignItems::Center,
-                        column_gap: Val::Px(8.0),
+                        column_gap: Val::Px(6.0),
+                        flex_shrink: 0.0,
                         ..default()
                     },
                     Pickable::IGNORE,
@@ -255,7 +259,7 @@ pub fn setup_tv_ui(mut commands: Commands) {
                 .with_children(|controls| {
                     spawn_button(
                         controls,
-                        "GFX: HIGH [F2]",
+                        "GFX [F2]",
                         BTN_SECONDARY,
                         CYAN_BORDER,
                         TvButtonAction::CycleGraphics,
@@ -271,7 +275,7 @@ pub fn setup_tv_ui(mut commands: Commands) {
                     );
                     spawn_button(
                         controls,
-                        "SETTINGS [S]",
+                        "SET [S]",
                         BTN_SECONDARY,
                         CYAN_BORDER,
                         TvButtonAction::ToggleSettings,
@@ -288,7 +292,7 @@ pub fn setup_tv_ui(mut commands: Commands) {
                         .with_children(|wrap| {
                             spawn_button(
                                 wrap,
-                                "LOBBY [ESC]",
+                                "LOBBY",
                                 BTN_DANGER,
                                 MAGENTA_BORDER,
                                 TvButtonAction::ReturnToLobby,
@@ -312,16 +316,15 @@ pub fn setup_tv_ui(mut commands: Commands) {
                 FallbackNoticeText,
             ));
 
-            // === LOBBY OVERLAY ===
+            // === LIVING 3D LOBBY OVERLAY (compact right rail leaves ~70% open for 3D table & avatars!) ===
             root.spawn((
                 Node {
                     width: Val::Percent(100.0),
                     flex_grow: 1.0,
                     flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(24.0),
-                    margin: UiRect::vertical(Val::Px(14.0)),
+                    justify_content: JustifyContent::FlexEnd,
+                    align_items: AlignItems::Stretch,
+                    margin: UiRect::vertical(Val::Px(8.0)),
                     display: Display::Flex,
                     ..default()
                 },
@@ -329,110 +332,113 @@ pub fn setup_tv_ui(mut commands: Commands) {
                 LobbyOverlayRoot,
             ))
             .with_children(|lobby| {
-                // Left Join Card with scannable QR ImageNode
+                // Single sleek glassmorphic right rail (QR + URL + Game Picker + Roster + Start)
                 lobby
                     .spawn((
                         Node {
-                            width: Val::Px(360.0),
+                            width: Val::Px(348.0),
                             flex_direction: FlexDirection::Column,
-                            align_items: AlignItems::Center,
-                            row_gap: Val::Px(10.0),
-                            padding: UiRect::all(Val::Px(20.0)),
-                            border: UiRect::all(Val::Px(2.0)),
+                            row_gap: Val::Px(8.0),
+                            padding: UiRect::all(Val::Px(14.0)),
+                            border: UiRect::all(Val::Px(1.5)),
                             border_radius: BorderRadius::px(18.0, 18.0, 18.0, 18.0),
                             ..default()
                         },
-                        BackgroundColor(PANEL_BG),
+                        BackgroundColor(Color::srgba(0.032, 0.036, 0.092, 0.84)),
                         BorderColor::all(CYAN_BORDER),
                     ))
-                    .with_children(|card| {
-                        card.spawn((
-                            Text::new("JOIN ON YOUR PHONE"),
-                            TextFont::from_font_size(19.0),
-                            TextColor(CYAN_BORDER),
-                        ));
-                        card.spawn((
-                            Node {
-                                width: Val::Px(220.0),
-                                height: Val::Px(220.0),
-                                padding: UiRect::all(Val::Px(10.0)),
-                                justify_content: JustifyContent::Center,
-                                align_items: AlignItems::Center,
-                                border_radius: BorderRadius::px(12.0, 12.0, 12.0, 12.0),
-                                ..default()
-                            },
-                            BackgroundColor(Color::WHITE),
-                        ))
-                        .with_children(|frame| {
-                            frame.spawn((
-                                Node {
-                                    width: Val::Percent(100.0),
-                                    height: Val::Percent(100.0),
-                                    ..default()
-                                },
-                                ImageNode::default(),
-                                LobbyQrImage,
-                            ));
-                        });
-                        card.spawn((
-                            Text::new("http://localhost:8080"),
-                            TextFont::from_font_size(20.0),
-                            TextColor(TEXT_PRIMARY),
-                            LobbyJoinUrlText,
-                        ));
-                        card.spawn((
-                            Text::new(""),
-                            TextFont::from_font_size(14.0),
-                            TextColor(TEXT_MUTED),
-                            LobbyMdnsUrlText,
-                        ));
-                        card.spawn((
-                            Text::new("CODE: ----"),
-                            TextFont::from_font_size(24.0),
-                            TextColor(GOLD_ACCENT),
-                            LobbyRoomCodeBigText,
-                        ));
-                    });
-
-                // Right Roster + Visual Pack badge + Rules + Start Controls Card
-                lobby
-                    .spawn((
-                        Node {
-                            width: Val::Px(430.0),
-                            flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(10.0),
-                            padding: UiRect::all(Val::Px(20.0)),
-                            border: UiRect::all(Val::Px(2.0)),
-                            border_radius: BorderRadius::px(18.0, 18.0, 18.0, 18.0),
+                    .with_children(|rail| {
+                        // Compact QR + Join URL row
+                        rail.spawn(Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(12.0),
                             ..default()
-                        },
-                        BackgroundColor(PANEL_BG),
-                        BorderColor::all(MAGENTA_BORDER),
-                    ))
-                    .with_children(|card| {
-                        card.spawn((
-                            Node {
-                                width: Val::Percent(100.0),
-                                flex_direction: FlexDirection::Row,
-                                justify_content: JustifyContent::SpaceBetween,
-                                align_items: AlignItems::Center,
-                                column_gap: Val::Px(8.0),
-                                ..default()
-                            },
-                        ))
+                        })
+                        .with_children(|qr_row| {
+                            qr_row
+                                .spawn((
+                                    Node {
+                                        width: Val::Px(118.0),
+                                        height: Val::Px(118.0),
+                                        padding: UiRect::all(Val::Px(6.0)),
+                                        justify_content: JustifyContent::Center,
+                                        align_items: AlignItems::Center,
+                                        border_radius: BorderRadius::px(10.0, 10.0, 10.0, 10.0),
+                                        flex_shrink: 0.0,
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::WHITE),
+                                ))
+                                .with_children(|frame| {
+                                    frame.spawn((
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            height: Val::Percent(100.0),
+                                            ..default()
+                                        },
+                                        ImageNode::default(),
+                                        LobbyQrImage,
+                                    ));
+                                });
+
+                            qr_row
+                                .spawn(Node {
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: Val::Px(3.0),
+                                    flex_shrink: 1.0,
+                                    ..default()
+                                })
+                                .with_children(|info| {
+                                    info.spawn((
+                                        Text::new("SCAN TO JOIN"),
+                                        TextFont::from_font_size(12.0),
+                                        TextColor(CYAN_BORDER),
+                                    ));
+                                    info.spawn((
+                                        Text::new("http://localhost:8080"),
+                                        TextFont::from_font_size(12.5),
+                                        TextColor(TEXT_PRIMARY),
+                                        LobbyJoinUrlText,
+                                    ));
+                                    info.spawn((
+                                        Text::new(""),
+                                        TextFont::from_font_size(10.5),
+                                        TextColor(TEXT_MUTED),
+                                        LobbyMdnsUrlText,
+                                    ));
+                                    info.spawn((
+                                        Text::new("CODE: ----"),
+                                        TextFont::from_font_size(17.0),
+                                        TextColor(GOLD_ACCENT),
+                                        LobbyRoomCodeBigText,
+                                    ));
+                                });
+                        });
+
+                        // Header + Visual Pack Badge
+                        rail.spawn(Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::SpaceBetween,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(6.0),
+                            ..default()
+                        })
                         .with_children(|header| {
                             header.spawn((
-                                Text::new("PLAYER LOBBY (0 / 8)"),
-                                TextFont::from_font_size(18.0),
+                                Text::new("LOBBY (0 / 8)"),
+                                TextFont::from_font_size(14.5),
                                 TextColor(MAGENTA_BORDER),
                                 LobbyHeaderText,
                             ));
                             header
                                 .spawn((
                                     Node {
-                                        padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+                                        padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
                                         border: UiRect::all(Val::Px(1.0)),
-                                        border_radius: BorderRadius::px(8.0, 8.0, 8.0, 8.0),
+                                        border_radius: BorderRadius::px(6.0, 6.0, 6.0, 6.0),
                                         display: Display::None,
                                         ..default()
                                     },
@@ -443,39 +449,41 @@ pub fn setup_tv_ui(mut commands: Commands) {
                                 .with_children(|badge| {
                                     badge.spawn((
                                         Text::new(""),
-                                        TextFont::from_font_size(11.0),
+                                        TextFont::from_font_size(10.0),
                                         TextColor(GOLD_ACCENT),
                                         LobbyPackBadgeText,
                                     ));
                                 });
                         });
 
-                        card.spawn((
+                        // Compact Game Picker grid
+                        rail.spawn((
                             Node {
                                 width: Val::Percent(100.0),
                                 flex_direction: FlexDirection::Row,
                                 flex_wrap: FlexWrap::Wrap,
-                                column_gap: Val::Px(6.0),
-                                row_gap: Val::Px(6.0),
+                                column_gap: Val::Px(5.0),
+                                row_gap: Val::Px(5.0),
                                 ..default()
                             },
                             LobbyGamePickerContainer,
                         ));
 
-                        card.spawn((
+                        // Compact Player Roster
+                        rail.spawn((
                             Node {
                                 width: Val::Percent(100.0),
                                 flex_direction: FlexDirection::Column,
-                                row_gap: Val::Px(6.0),
-                                min_height: Val::Px(120.0),
+                                row_gap: Val::Px(4.0),
+                                flex_grow: 1.0,
                                 ..default()
                             },
                             LobbyRosterContainer,
                         ));
 
-                        card.spawn((
+                        rail.spawn((
                             Text::new(""),
-                            TextFont::from_font_size(12.0),
+                            TextFont::from_font_size(11.0),
                             TextColor(TEXT_MUTED),
                             Node {
                                 display: Display::None,
@@ -484,54 +492,54 @@ pub fn setup_tv_ui(mut commands: Commands) {
                             LobbySpectatorsText,
                         ));
 
-                        card.spawn((
+                        rail.spawn((
                             Node {
                                 width: Val::Percent(100.0),
-                                padding: UiRect::all(Val::Px(10.0)),
-                                border_radius: BorderRadius::px(10.0, 10.0, 10.0, 10.0),
+                                padding: UiRect::all(Val::Px(8.0)),
+                                border_radius: BorderRadius::px(8.0, 8.0, 8.0, 8.0),
                                 ..default()
                             },
                             BackgroundColor(PANEL_BG_DARK),
                         ))
                         .with_children(|rules_box| {
                             rules_box.spawn((
-                                Text::new("Select a game on the host phone to begin."),
-                                TextFont::from_font_size(13.0),
+                                Text::new("Select a game to preview the live 3D stage."),
+                                TextFont::from_font_size(11.5),
                                 TextColor(TEXT_MUTED),
                                 LobbyRulesSummaryText,
                             ));
                         });
-                        card.spawn((
+                        rail.spawn((
                             Text::new(""),
-                            TextFont::from_font_size(13.0),
+                            TextFont::from_font_size(11.5),
                             TextColor(Color::srgb(1.0, 0.45, 0.45)),
                             LobbyErrorText,
                         ));
-                        card.spawn((Node {
+                        rail.spawn(Node {
                             width: Val::Percent(100.0),
                             flex_direction: FlexDirection::Row,
                             justify_content: JustifyContent::SpaceBetween,
-                            column_gap: Val::Px(10.0),
+                            column_gap: Val::Px(8.0),
                             ..default()
-                        },))
-                            .with_children(|row| {
-                                spawn_button(
-                                    row,
-                                    "ADD BOT [B]",
-                                    BTN_SECONDARY,
-                                    CYAN_BORDER,
-                                    TvButtonAction::AddBot,
-                                    Some(LobbyAddBotBtnText),
-                                );
-                                spawn_button(
-                                    row,
-                                    "START GAME [ENTER]",
-                                    BTN_PRIMARY,
-                                    GOLD_ACCENT,
-                                    TvButtonAction::StartGame,
-                                    Some(LobbyStartBtnText),
-                                );
-                            });
+                        })
+                        .with_children(|row| {
+                            spawn_button(
+                                row,
+                                "ADD BOT [B]",
+                                BTN_SECONDARY,
+                                CYAN_BORDER,
+                                TvButtonAction::AddBot,
+                                Some(LobbyAddBotBtnText),
+                            );
+                            spawn_button(
+                                row,
+                                "START [ENTER]",
+                                BTN_PRIMARY,
+                                GOLD_ACCENT,
+                                TvButtonAction::StartGame,
+                                Some(LobbyStartBtnText),
+                            );
+                        });
                     });
             });
 
@@ -1154,7 +1162,7 @@ pub fn sync_tv_controller_ui(
         t.0 = if use_pad {
             "[A]/[START] Start   [X] Add Bot   [LB/RB] Game   [LT/RT] Rules   [Y] Settings   [SELECT] GFX   [B] Back".to_owned()
         } else {
-            "[Enter] Start   [B] Add Bot   [N] Next Round   [Esc] Lobby   [F2] Graphics   [R] Rules   [S] Settings   [F11] Fullscreen".to_owned()
+            "[Enter] Start   [B] Add Bot   [F2] Graphics   [R] Rules   [S] Settings   [F11] Fullscreen".to_owned()
         };
     }
     if let Ok(mut t) = texts.p2().single_mut() {
@@ -1312,10 +1320,15 @@ pub fn sync_tv_top_bar_ui(
     let game_title = resolve_game_title(snapshot, active_pack);
 
     if let Ok(mut brand) = top_texts.p0().single_mut() {
-        brand.0 = format!("OFFLINE ARENA - {}", game_title.to_uppercase());
+        let in_lobby = snapshot.room.status == RoomStatus::Lobby || scene.is_none();
+        brand.0 = if in_lobby {
+            "OFFLINE ARENA".to_owned()
+        } else {
+            game_title.to_uppercase()
+        };
     }
     if let Ok(mut room_t) = top_texts.p1().single_mut() {
-        room_t.0 = format!("ROOM {}", snapshot.room.room_code);
+        room_t.0 = format!("{}", snapshot.room.room_code);
     }
     if let Ok(mut status_t) = top_texts.p2().single_mut() {
         status_t.0 = format_top_status(scene);
@@ -1692,16 +1705,18 @@ pub fn sync_tv_lobby_extras_ui(
     }
 }
 
-/// Synchronizes the Catan/PlayLink top player portrait strip, compact deck pill,
-/// alert banner, and cinematic bottom action subtitle.
+/// Synchronizes the razor-thin top player portrait strip, compact deck/odds pill,
+/// alert banner, and cinematic bottom action subtitle — hiding lobby shortcut hints in-game!
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn sync_tv_hud_ui(
     mut commands: Commands,
     tv_state: Res<LatestTvState>,
+    presence: Option<Res<crate::bridge::LatestPresenceState>>,
     mut portrait_cache: Option<ResMut<crate::avatars::AvatarPortraitCache>>,
     mut images: Option<ResMut<Assets<Image>>>,
     bridge: Option<Res<ServerBridge>>,
     mut last_rev: Local<u64>,
+    mut last_pres_rev: Local<u64>,
     mut hud_nodes: ParamSet<(
         Query<&mut Node, With<InGameHudRoot>>,
         Query<(&mut Node, &mut BorderColor), With<SceneBanner>>,
@@ -1709,13 +1724,16 @@ pub fn sync_tv_hud_ui(
         Query<&mut Text, With<HudDeckInfoText>>,
         Query<&mut Text, With<HudStageText>>,
         Query<&mut Text, With<HudEventFeedText>>,
+        Query<&mut Node, With<FooterShortcutsText>>,
     )>,
     scoreboard_q: Query<Entity, With<HudScoreboardContainer>>,
 ) {
-    if *last_rev == tv_state.revision {
+    let pres_rev = presence.as_ref().map(|p| p.revision).unwrap_or(0);
+    if *last_rev == tv_state.revision && *last_pres_rev == pres_rev {
         return;
     }
     *last_rev = tv_state.revision;
+    *last_pres_rev = pres_rev;
 
     let Some(snapshot) = tv_state.snapshot.as_ref() else {
         return;
@@ -1725,6 +1743,14 @@ pub fn sync_tv_hud_ui(
 
     if let Ok(mut n) = hud_nodes.p0().single_mut() {
         n.display = if !in_lobby {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+    // Hide keyboard lobby shortcuts during active gameplay so zero text overlaps the table!
+    if let Ok(mut f) = hud_nodes.p6().single_mut() {
+        f.display = if in_lobby {
             Display::Flex
         } else {
             Display::None
@@ -1753,53 +1779,36 @@ pub fn sync_tv_hud_ui(
         }
     }
     if let Ok(mut banner_text) = hud_nodes.p2().single_mut() {
-        banner_text.0 = scene.banner_text.clone().unwrap_or_default();
+        banner_text.0 = sanitize_tv_text(scene.banner_text.as_deref().unwrap_or(""));
     }
     if let Ok(mut deck_t) = hud_nodes.p3().single_mut() {
-        let top_label = scene
-            .discard_top
-            .as_ref()
-            .map(|c| {
-                if c.label.trim().is_empty() {
-                    c.card_key.as_str()
-                } else {
-                    c.label.as_str()
-                }
-            })
-            .unwrap_or("-");
-        deck_t.0 = format!(
-            "DECK: {}   |   DISCARD: {} ({})",
-            scene.deck_count, scene.discard_count, top_label
-        );
+        if scene.trump_card.is_some() {
+            deck_t.0 = format!("DECK {}  |", scene.deck_count);
+        } else if scene.discard_count > 0 {
+            deck_t.0 = format!(
+                "DECK {}  |  DISCARD {}  |",
+                scene.deck_count, scene.discard_count
+            );
+        } else {
+            deck_t.0 = format!("DECK {}  |", scene.deck_count);
+        }
     }
     if let Ok(mut stage_t) = hud_nodes.p4().single_mut() {
-        let curr_name = scene
-            .current_player_id
-            .as_ref()
-            .and_then(|id| scene.seats.iter().find(|s| &s.player_id == id))
-            .map(|s| s.name.as_str())
-            .unwrap_or("-");
-        let next_name = scene
-            .next_player_id
-            .as_ref()
-            .and_then(|id| scene.seats.iter().find(|s| &s.player_id == id))
-            .map(|s| s.name.as_str())
-            .unwrap_or("-");
-        let dir = match scene.turn_direction {
-            platform_core::TurnDirection::Clockwise => "CW",
-            platform_core::TurnDirection::CounterClockwise => "CCW",
-        };
-        stage_t.0 = format!(
-            "{}  |  TURN: {}  |  NEXT: {}  |  {}",
-            scene.round_label, curr_name, next_name, dir
-        );
+        stage_t.0 = sanitize_tv_text(if let Some(detail) = scene.prompt_detail.as_deref() {
+            detail
+        } else if let Some(title) = scene.prompt_title.as_deref() {
+            title
+        } else {
+            scene.round_label.as_str()
+        });
     }
     if let Ok(mut feed_t) = hud_nodes.p5().single_mut() {
-        feed_t.0 = scene
+        let raw_feed = scene
             .last_move_summary
-            .clone()
-            .or_else(|| snapshot.recent_events.last().map(|ev| ev.summary.clone()))
-            .unwrap_or_else(|| "Match in progress".to_owned());
+            .as_deref()
+            .or_else(|| snapshot.recent_events.last().map(|ev| ev.summary.as_str()))
+            .unwrap_or("Match in progress");
+        feed_t.0 = sanitize_tv_text(raw_feed);
     }
 
     if let Ok(sb_container) = scoreboard_q.single() {
@@ -1814,6 +1823,16 @@ pub fn sync_tv_hud_ui(
                 let accent_color = parse_hex_color(&profile.base_color)
                     .unwrap_or_else(|| Color::srgb_u8(av.rgb[0], av.rgb[1], av.rgb[2]));
                 let is_next = scene.next_player_id.as_ref() == Some(&s.player_id) && !s.is_active;
+                let pres_badge = presence
+                    .as_ref()
+                    .and_then(|p| p.get(&s.player_id))
+                    .and_then(|p| match p.activity {
+                        platform_core::PresenceActivity::PeekingCard => Some("PEEKING"),
+                        platform_core::PresenceActivity::AimingTarget => Some("AIMING"),
+                        platform_core::PresenceActivity::HoldingCard => Some("HOLDING"),
+                        platform_core::PresenceActivity::BrowsingHand => Some("LOOKING"),
+                        _ => None,
+                    });
 
                 let portrait_handle = if let (Some(cache), Some(imgs)) =
                     (portrait_cache.as_deref_mut(), images.as_deref_mut())
@@ -1823,7 +1842,9 @@ pub fn sync_tv_hud_ui(
                     None
                 };
 
-                let badge_txt = if s.is_active {
+                let badge_txt = if let Some(pb) = pres_badge {
+                    pb.to_owned()
+                } else if s.is_active {
                     "TURN".to_owned()
                 } else if let Some(b) = s.status_badge.as_deref().filter(|b| !b.is_empty()) {
                     b.to_owned()
@@ -1911,11 +1932,11 @@ pub fn sync_tv_hud_ui(
                                     TEXT_PRIMARY
                                 }),
                             ));
-                            let sub = if badge_txt.is_empty() {
+                            let sub = sanitize_tv_text(&if badge_txt.is_empty() {
                                 s.score_label.clone()
                             } else {
                                 format!("{} | {}", s.score_label, badge_txt)
-                            };
+                            });
                             info.spawn((
                                 Text::new(sub),
                                 TextFont::from_font_size(11.0),
@@ -2257,6 +2278,15 @@ fn lighten_color(color: Color, delta: f32) -> Color {
         (srgba.blue + delta).min(1.0),
         srgba.alpha,
     )
+}
+
+fn sanitize_tv_text(raw: &str) -> String {
+    raw.replace('·', "|")
+        .replace('↺', "<")
+        .replace('↻', ">")
+        .replace("±", "+/-")
+        .trim()
+        .to_owned()
 }
 
 fn format_top_status(scene: Option<&TableSceneSpec>) -> String {

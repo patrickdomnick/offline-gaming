@@ -482,7 +482,7 @@ impl GameModule for ExplodingKittensGame {
             (seats.len() >= 2).then(|| {
                 (1..seats.len())
                     .map(|offset| &seats[(idx + offset) % seats.len()])
-                    .find(|s| s.status_badge.as_deref() != Some("OUT"))
+                    .find(|s| s.status_badge.as_deref() != Some("ELIMINATED"))
                     .unwrap_or(&seats[(idx + 1) % seats.len()])
                     .player_id
                     .clone()
@@ -497,6 +497,47 @@ impl GameModule for ExplodingKittensGame {
                 seat
             })
             .collect();
+        let show_podium = matches!(state.phase, EkPhase::RoundEnd | EkPhase::GameOver);
+        let kittens_left = state.exploding_kittens_in_deck();
+        let deck_len = state.deck.len();
+        let odds_pct = if deck_len > 0 {
+            ((kittens_left as f32 / deck_len as f32) * 100.0).round() as u8
+        } else {
+            0
+        };
+        let stage_mode = if show_podium {
+            platform_core::StageMode::RoundPodium
+        } else if matches!(
+            state.phase,
+            EkPhase::DefuseInsert { .. } | EkPhase::NopeWindow
+        ) {
+            platform_core::StageMode::HazardShowdown
+        } else if matches!(
+            state.phase,
+            EkPhase::FavorGiveCard { .. } | EkPhase::Combo3Guess { .. }
+        ) {
+            platform_core::StageMode::DuelFocus
+        } else {
+            platform_core::StageMode::TableRing
+        };
+        let tension_level = match state.phase {
+            EkPhase::DefuseInsert { .. } => 100,
+            EkPhase::NopeWindow => 88,
+            _ => (22u8.saturating_add(odds_pct.saturating_mul(2))).min(92),
+        };
+        let secondary_player_id = match &state.phase {
+            EkPhase::FavorGiveCard { requester, .. } => Some(requester.clone()),
+            EkPhase::Combo3Guess { target_player, .. } => Some(target_player.clone()),
+            _ => None,
+        };
+        let prompt_detail = if !show_podium && deck_len > 0 {
+            Some(format!(
+                "{kittens_left} Kitten{} in {deck_len} ({odds_pct}%)",
+                if kittens_left == 1 { "" } else { "s" }
+            ))
+        } else {
+            None
+        };
         TableSceneSpec {
             game_id: GAME_ID.to_owned(),
             game_title: "Exploding Kittens".to_owned(),
@@ -504,20 +545,31 @@ impl GameModule for ExplodingKittensGame {
             banner_text,
             banner_accent_hex,
             round_label: format!("Round {}", state.round_number),
-            deck_count: state.deck.len(),
+            deck_count: deck_len,
             deck_back_key: "back".to_owned(),
             discard_top,
             discard_count: state.discard.len(),
             center_cards,
             seats,
             standings,
-            show_podium: matches!(state.phase, EkPhase::RoundEnd | EkPhase::GameOver),
+            show_podium,
             can_next_round: state.phase == EkPhase::RoundEnd,
             match_over: state.phase == EkPhase::GameOver,
             rule_summary,
-            current_player_id,
+            current_player_id: current_player_id.clone(),
             next_player_id,
             turn_direction: platform_core::TurnDirection::Clockwise,
+            stage_mode,
+            tension_level,
+            focus_player_id: current_player_id,
+            secondary_player_id,
+            prompt_title: if kittens_left > 0 && !show_podium {
+                Some(format!("{odds_pct}% BOOM"))
+            } else {
+                None
+            },
+            prompt_detail,
+            show_direction_ring: false,
             ..TableSceneSpec::default()
         }
     }

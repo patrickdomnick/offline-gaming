@@ -6,7 +6,11 @@
   "description": "Minimal dev tooling for contract checks and headless Chromium E2E playtests",
   "scripts": {
     "check:contracts": "node scripts/check-contracts.mjs",
-    "test:e2e": "node tests/e2e/run-e2e.mjs"
+    "test:e2e": "node tests/e2e/run-e2e.mjs",
+    "test:e2e:gpu": "node -e \"process.env.E2E_GPU='1'; import('./tests/e2e/run-e2e.mjs')\"",
+    "test:tv:gpu": "node tests/e2e/run-tv-gpu-e2e.mjs",
+    "playtest": "node tests/e2e/playtest-sandbox.mjs",
+    "playtest:smoke": "node tests/e2e/playtest-sandbox.mjs --smoke"
   },
   "devDependencies": {
     "playwright-core": "^1.58.0"

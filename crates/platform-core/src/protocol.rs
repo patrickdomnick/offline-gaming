@@ -132,6 +132,37 @@ pub struct EventEntry {
     pub sfx: SfxCue,
 }
 
+/// Ephemeral diegetic player interaction state streamed live from smartphones (or AI bots) to TV.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PresenceActivity {
+    #[default]
+    Idle,
+    BrowsingHand,
+    HoldingCard,
+    PeekingCard,
+    AimingTarget,
+    DecidingAction,
+    CustomizingAvatar,
+}
+
+/// Real-time physical posture/focus cues for one player (strictly non-emote, strictly non-secret).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PlayerPresence {
+    #[serde(default)]
+    pub activity: PresenceActivity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focused_card_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peeking_slot: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aiming_player_id: Option<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aiming_slot: Option<usize>,
+    #[serde(default)]
+    pub updated_ms: u64,
+}
+
 /// WebSocket messages sent from a phone browser or `/tv` browser mirror to the server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -208,6 +239,10 @@ pub enum ClientMsg {
     GameAction {
         action: serde_json::Value,
     },
+    /// Ephemeral real-time diegetic presence update from phone UI (no emotes, no secrets).
+    Presence {
+        presence: PlayerPresence,
+    },
     Ping,
 }
 
@@ -256,6 +291,10 @@ pub enum ServerMsg {
     },
     Error {
         message: String,
+    },
+    /// Ephemeral presence map broadcast to TV viewers for live card-browse, peek, and aim posture.
+    PresenceUpdate {
+        states: BTreeMap<PlayerId, PlayerPresence>,
     },
     /// Sent in response to `ClientMsg::Resume` when neither the session token nor the device IP
     /// matches an existing seat in the room.

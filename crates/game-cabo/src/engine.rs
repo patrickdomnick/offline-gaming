@@ -422,7 +422,7 @@ impl GameModule for CaboGame {
             entries.sort_by_key(|s| s.score);
             entries
         } else {
-            state
+            let mut entries: Vec<SceneStanding> = state
                 .players
                 .iter()
                 .enumerate()
@@ -435,7 +435,9 @@ impl GameModule for CaboGame {
                     badge: String::new(),
                     is_winner: state.winner_ids.contains(&p.id),
                 })
-                .collect()
+                .collect();
+            entries.sort_by_key(|s| s.score);
+            entries
         };
 
         let rule_summary = match state.rules.end_mode {
@@ -499,6 +501,25 @@ impl GameModule for CaboGame {
                 vec![card.with_selected(true).with_highlighted(true)]
             })
             .unwrap_or_default();
+        let is_ability_duel = state.phase == CaboPhase::Playing
+            && matches!(
+                state.turn_stage,
+                TurnStage::AbilitySpyOther | TurnStage::AbilitySwap
+            );
+        let stage_mode = if show_podium {
+            platform_core::StageMode::RoundPodium
+        } else if is_ability_duel {
+            platform_core::StageMode::DuelFocus
+        } else {
+            platform_core::StageMode::TableRing
+        };
+        let tension_level = if state.cabo_caller_idx.is_some() {
+            if state.final_turns_left <= 1 { 95 } else { 82 }
+        } else if is_ability_duel {
+            58
+        } else {
+            24
+        };
         TableSceneSpec {
             game_id: GAME_ID.to_owned(),
             game_title: "CABO".to_owned(),
@@ -517,9 +538,17 @@ impl GameModule for CaboGame {
             can_next_round: state.phase == CaboPhase::RoundEnd,
             match_over: state.phase == CaboPhase::GameOver,
             rule_summary,
-            current_player_id,
+            current_player_id: current_player_id.clone(),
             next_player_id,
             turn_direction: platform_core::TurnDirection::Clockwise,
+            stage_mode,
+            tension_level,
+            focus_player_id: current_player_id,
+            prompt_title: state.cabo_caller_idx.map(|_| "CABO CALLED".to_owned()),
+            prompt_detail: state
+                .cabo_caller_idx
+                .map(|_| format!("{} final turn(s) remaining", state.final_turns_left)),
+            show_direction_ring: false,
             ..TableSceneSpec::default()
         }
     }

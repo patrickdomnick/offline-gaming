@@ -425,7 +425,12 @@ impl GameModule for NopeGame {
                     is_active,
                     is_highlighted: is_active && state.nominated_by.is_some(),
                     status_badge,
-                    score_label: format!("{} wins", state.round_wins[idx]),
+                    score_label: format!(
+                        "{} card{} · {} wins",
+                        state.hands[idx].len(),
+                        if state.hands[idx].len() == 1 { "" } else { "s" },
+                        state.round_wins[idx]
+                    ),
                     layout: SeatCardLayout::Fan,
                     cards,
                 }
@@ -469,6 +474,30 @@ impl GameModule for NopeGame {
                 seat
             })
             .collect();
+        let min_hand = state
+            .hands
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !state.eliminated[*i])
+            .map(|(_, h)| h.len())
+            .min()
+            .unwrap_or(5);
+        let stage_mode = if show_podium {
+            platform_core::StageMode::RoundPodium
+        } else if state.nominated_by.is_some() {
+            platform_core::StageMode::DuelFocus
+        } else {
+            platform_core::StageMode::TableRing
+        };
+        let tension_level = if min_hand <= 1 {
+            92
+        } else if min_hand == 2 {
+            72
+        } else if min_hand == 3 {
+            50
+        } else {
+            28
+        };
         TableSceneSpec {
             game_id: GAME_ID.to_owned(),
             game_title: "NOPE!".to_owned(),
@@ -487,9 +516,14 @@ impl GameModule for NopeGame {
             can_next_round: state.phase == NopePhase::RoundEnd,
             match_over: state.phase == NopePhase::GameOver,
             rule_summary,
-            current_player_id,
+            current_player_id: current_player_id.clone(),
             next_player_id,
             turn_direction: platform_core::TurnDirection::Clockwise,
+            stage_mode,
+            tension_level,
+            focus_player_id: current_player_id,
+            secondary_player_id: state.nominated_by.clone(),
+            show_direction_ring: false,
             ..TableSceneSpec::default()
         }
     }
@@ -1263,7 +1297,8 @@ fn nope_scene_card(card: &NopeCard, owner_id: Option<PlayerId>) -> SceneCard {
             )),
             color_a.accent_hex(),
             owner_id,
-        ),
+        )
+        .with_secondary_accent(Some(color_b.accent_hex().to_owned())),
         NopeCardKind::Reset => SceneCard::face_up(
             card.card_key.clone(),
             "RESET",

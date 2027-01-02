@@ -16,14 +16,14 @@ pub use ids::{
 };
 pub use packs::{CardKeySpec, VisualPackStrings, VisualPackSummary, VisualPackTheme};
 pub use protocol::{
-    ClientMsg, EventEntry, HostCommand, MAX_ROOM_SEATS, PlayerInfo, RevealReason, RoomSnapshot,
-    RoomStatus, ServerMsg, SfxCue, TvSnapshot,
+    ClientMsg, EventEntry, HostCommand, MAX_ROOM_SEATS, PlayerInfo, PlayerPresence,
+    PresenceActivity, RevealReason, RoomSnapshot, RoomStatus, ServerMsg, SfxCue, TvSnapshot,
 };
 pub use rules::{
     GameDescriptor, RuleFieldKind, RuleFieldSchema, RulePreset, RuleValue,
     validate_rules_against_schema,
 };
 pub use table_scene::{
-    SceneAnimationHint, SceneCard, SceneSeat, SceneStanding, SceneZone, SeatCardLayout,
+    SceneAnimationHint, SceneCard, SceneSeat, SceneStanding, SceneZone, SeatCardLayout, StageMode,
     TableSceneSpec, TurnDirection,
 };

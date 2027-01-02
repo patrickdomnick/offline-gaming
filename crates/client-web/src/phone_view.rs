@@ -1143,6 +1143,11 @@ fn CaboTableView() -> impl IntoView {
                                                                 state.send_cabo_action(CaboAction::UsePeekOwn { slot_index: slot_idx });
                                                             } else if can_swap {
                                                                 selected_own_slots.set(vec![slot_idx]);
+                                                                state.send_presence(platform_core::PlayerPresence {
+                                                                    activity: platform_core::PresenceActivity::HoldingCard,
+                                                                    focused_card_index: Some(slot_idx),
+                                                                    ..Default::default()
+                                                                });
                                                                 state.play_cue(SfxCue::ButtonTap);
                                                             } else if can_select_own_exchange {
                                                                 selected_own_slots.update(|list| {
@@ -1152,6 +1157,11 @@ fn CaboTableView() -> impl IntoView {
                                                                         list.push(slot_idx);
                                                                         list.sort_unstable();
                                                                     }
+                                                                });
+                                                                state.send_presence(platform_core::PlayerPresence {
+                                                                    activity: platform_core::PresenceActivity::BrowsingHand,
+                                                                    focused_card_index: Some(slot_idx),
+                                                                    ..Default::default()
                                                                 });
                                                                 state.play_cue(SfxCue::ButtonTap);
                                                             }

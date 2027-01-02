@@ -6,8 +6,8 @@ use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
 use platform_core::{
     AvatarId, ClientMsg, EventEntry, GameDescriptor, PlayerAvatar, PlayerId, PlayerInfo,
-    RevealReason, RevealedCard, RoomSnapshot, RoomStatus, RulePreset, ServerMsg, SessionToken,
-    SfxCue, TableSceneSpec, TvSnapshot, VisualPackSummary,
+    PlayerPresence, RevealReason, RevealedCard, RoomSnapshot, RoomStatus, RulePreset, ServerMsg,
+    SessionToken, SfxCue, TableSceneSpec, TvSnapshot, VisualPackSummary,
 };
 use serde::Serialize;
 use std::cell::RefCell;
@@ -243,6 +243,7 @@ pub struct AppState {
     pub tv_active_pack: RwSignal<Option<String>>,
     pub active_game_state: RwSignal<Option<(String, serde_json::Value)>>,
     pub tv_table_scene: RwSignal<Option<TableSceneSpec>>,
+    pub presence_map: RwSignal<BTreeMap<PlayerId, PlayerPresence>>,
     pub cabo_player_view: RwSignal<Option<CaboPlayerView>>,
     pub cabo_tv_view: RwSignal<Option<CaboTvView>>,
     pub private_reveal: RwSignal<Option<PendingReveal>>,
@@ -308,6 +309,7 @@ impl AppState {
             tv_active_pack: RwSignal::new(None),
             active_game_state: RwSignal::new(None),
             tv_table_scene: RwSignal::new(None),
+            presence_map: RwSignal::new(BTreeMap::new()),
             cabo_player_view: RwSignal::new(None),
             cabo_tv_view: RwSignal::new(None),
             private_reveal: RwSignal::new(None),
@@ -494,6 +496,18 @@ impl AppState {
         self.private_reveal.set(None);
     }
 
+    pub fn send_presence(&self, presence: PlayerPresence) {
+        if self.is_tv_route || !self.joined.get_untracked() {
+            return;
+        }
+        send_client_msg(ClientMsg::Presence { presence });
+    }
+
+    #[allow(dead_code)]
+    pub fn send_presence_idle(&self) {
+        self.send_presence(PlayerPresence::default());
+    }
+
     pub fn apply_game_state(&self, game_id: String, view: serde_json::Value) {
         if game_id == game_cabo::GAME_ID {
             if self.is_tv_route {
@@ -641,6 +655,9 @@ impl AppState {
                         list.truncate(MAX_EVENT_LOG);
                     }
                 });
+            }
+            ServerMsg::PresenceUpdate { states } => {
+                self.presence_map.set(states);
             }
             ServerMsg::ResumeDenied => {
                 clear_stored_token();

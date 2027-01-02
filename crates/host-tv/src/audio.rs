@@ -142,17 +142,57 @@ mod imp {
         buf
     }
 
+    fn synth_paper_snap(duration_s: f32, pitch_bias: f32) -> Vec<f32> {
+        let total = (duration_s * SAMPLE_RATE as f32).max(1.0) as usize;
+        let mut buf = vec![0.0_f32; total];
+        let mut seed = 0x5A3C_9E17u32;
+        let mut prev = 0.0_f32;
+        for (i, out) in buf.iter_mut().enumerate() {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let white = ((seed >> 8) as f32 / 16_777_215.0) * 2.0 - 1.0;
+            let t = i as f32 / total as f32;
+            // High-pass-ish crisp cardstock flick + soft woody thump.
+            let hp = white - prev * 0.72;
+            prev = white;
+            let env = (t / 0.08).min(1.0) * (1.0 - t).powf(2.2);
+            let thud = (TAU * (150.0 + pitch_bias * 75.0) * (i as f32 / SAMPLE_RATE as f32)).sin()
+                * (1.0 - t).powf(5.0)
+                * 0.16;
+            *out = hp * env * 0.22 + thud;
+        }
+        buf
+    }
+
+    fn synth_explosion() -> Vec<f32> {
+        let duration_s = 0.68_f32;
+        let total = (duration_s * SAMPLE_RATE as f32).max(1.0) as usize;
+        let mut buf = vec![0.0_f32; total];
+        let mut seed = 0xDEAD_BEEFu32;
+        let mut lp = 0.0_f32;
+        for (i, out) in buf.iter_mut().enumerate() {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let white = ((seed >> 8) as f32 / 16_777_215.0) * 2.0 - 1.0;
+            let t = i as f32 / total as f32;
+            lp = lp * 0.88 + white * 0.12;
+            let sub = (TAU * (92.0 - 58.0 * t) * (i as f32 / SAMPLE_RATE as f32)).sin() * 0.42;
+            let env = (t / 0.02).min(1.0) * (1.0 - t).powf(1.8);
+            *out = (lp * 0.55 + sub) * env * 0.48;
+        }
+        buf
+    }
+
     fn synth_ambience_loop() -> Vec<f32> {
-        let duration_s = 6.0_f32;
-        let total = (duration_s * SAMPLE_RATE as f32) as usize;
+        let duration_s = 8.0_f32;
+        let total = (duration_s * SAMPLE_RATE as f32).max(1.0) as usize;
         let mut buf = vec![0.0_f32; total];
         for (i, out) in buf.iter_mut().enumerate() {
             let t = i as f32 / SAMPLE_RATE as f32;
-            let pad = (TAU * 110.0 * t).sin() * 0.35
-                + (TAU * 164.81 * t).sin() * 0.25
-                + (TAU * 220.0 * t).sin() * 0.18;
-            let lfo = 0.65 + 0.35 * (TAU * t / duration_s).sin();
-            *out = pad * lfo * 0.11;
+            let pad = (TAU * 98.0 * t).sin() * 0.34
+                + (TAU * 146.83 * t).sin() * 0.22
+                + (TAU * 196.0 * t).sin() * 0.12
+                + (TAU * 293.66 * t).sin() * 0.06;
+            let lfo = 0.72 + 0.28 * (TAU * t / duration_s).sin();
+            *out = pad * lfo * 0.095;
         }
         buf
     }
@@ -187,15 +227,12 @@ mod imp {
             looping: false,
         });
         let sfx_card = clips.add(PcmClip {
-            samples: Arc::new(synth_tone_sequence(&[(0.0, 0.09, 380.0, 740.0)], 0.11)),
+            samples: Arc::new(synth_paper_snap(0.14, 0.4)),
             sample_rate: SAMPLE_RATE,
             looping: false,
         });
         let sfx_swap = clips.add(PcmClip {
-            samples: Arc::new(synth_tone_sequence(
-                &[(0.0, 0.10, 330.0, 520.0), (0.09, 0.12, 520.0, 310.0)],
-                0.24,
-            )),
+            samples: Arc::new(synth_paper_snap(0.22, -0.3)),
             sample_rate: SAMPLE_RATE,
             looping: false,
         });
@@ -225,10 +262,7 @@ mod imp {
             looping: false,
         });
         let sfx_penalty = clips.add(PcmClip {
-            samples: Arc::new(synth_tone_sequence(
-                &[(0.0, 0.20, 260.0, 140.0), (0.12, 0.24, 195.0, 110.0)],
-                0.38,
-            )),
+            samples: Arc::new(synth_explosion()),
             sample_rate: SAMPLE_RATE,
             looping: false,
         });

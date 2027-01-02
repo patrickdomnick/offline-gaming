@@ -643,9 +643,31 @@ impl GameModule for Flip7VengeanceGame {
             })
             .collect();
 
+        let show_podium = matches!(
+            state.phase,
+            VengeancePhase::RoundEnd | VengeancePhase::GameOver
+        );
+        let (_, forced_rem) = current_forced_draw(state);
+        let stage_mode = if show_podium {
+            platform_core::StageMode::RoundPodium
+        } else if prompt.is_some() {
+            platform_core::StageMode::DuelFocus
+        } else {
+            platform_core::StageMode::EscalationLane
+        };
+        let tension_level = (28u8
+            .saturating_add(if state.rules.brutal_mode { 20 } else { 0 })
+            .saturating_add(if forced_rem > 0 { 30 } else { 0 })
+            .saturating_add(if prompt.is_some() { 18 } else { 0 }))
+        .min(100);
+        let prompt_detail = if forced_rem > 0 {
+            Some(format!("FORCED DRAWS LEFT: {forced_rem}"))
+        } else {
+            None
+        };
         TableSceneSpec {
             game_id: GAME_ID.to_owned(),
-            game_title: "Flip 7: With a Vengeance".to_owned(),
+            game_title: "Flip 7 Vengeance".to_owned(),
             phase_label,
             banner_text,
             banner_accent_hex,
@@ -657,16 +679,18 @@ impl GameModule for Flip7VengeanceGame {
             center_cards,
             seats,
             standings,
-            show_podium: matches!(
-                state.phase,
-                VengeancePhase::RoundEnd | VengeancePhase::GameOver
-            ),
+            show_podium,
             can_next_round: state.phase == VengeancePhase::RoundEnd,
             match_over: state.phase == VengeancePhase::GameOver,
             rule_summary,
-            current_player_id,
+            current_player_id: current_player_id.clone(),
             next_player_id,
             turn_direction: platform_core::TurnDirection::Clockwise,
+            stage_mode,
+            tension_level,
+            focus_player_id: current_player_id,
+            prompt_detail,
+            show_direction_ring: false,
             ..TableSceneSpec::default()
         }
     }

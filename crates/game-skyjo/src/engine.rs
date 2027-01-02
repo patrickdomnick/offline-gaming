@@ -363,14 +363,17 @@ impl GameModule for SkyjoGame {
             .copied()
             .map(|v| skyjo_scene_card(v, None));
 
-        // Only expose a held card in the center if it was publicly taken from the discard pile.
-        let center_cards = if state.phase == SkyjoPhase::Playing && state.drawn_from_discard {
+        // Show the active player's drawn card floating in front of them — face-down if drawn secretly from deck!
+        let center_cards = if state.phase == SkyjoPhase::Playing
+            && let Some(drawn_val) = state.drawn_card
+        {
             let active_id = state.players[state.active_player_idx].id.clone();
-            state
-                .drawn_card
-                .map(|v| skyjo_scene_card(v, Some(active_id)))
-                .into_iter()
-                .collect()
+            let card = if state.drawn_from_discard {
+                skyjo_scene_card(drawn_val, Some(active_id))
+            } else {
+                SceneCard::face_down(Some(active_id))
+            };
+            vec![card.with_selected(true).with_highlighted(true)]
         } else {
             Vec::new()
         };
@@ -402,6 +405,20 @@ impl GameModule for SkyjoGame {
                     None
                 };
 
+                let visible_sum: i32 = state.grids[idx]
+                    .iter()
+                    .filter_map(|s| match *s {
+                        GridSlot::FaceUp(v) => Some(i32::from(v)),
+                        _ => None,
+                    })
+                    .sum();
+                let score_label =
+                    if matches!(state.phase, SkyjoPhase::InitialReveal | SkyjoPhase::Playing) {
+                        format!("V{visible_sum} · {} pts", state.total_scores[idx])
+                    } else {
+                        format!("{} pts", state.total_scores[idx])
+                    };
+
                 SceneSeat {
                     player_id: p.id.clone(),
                     name: p.name.clone(),
@@ -411,7 +428,7 @@ impl GameModule for SkyjoGame {
                     is_active,
                     is_highlighted: is_opener,
                     status_badge,
-                    score_label: format!("{} pts", state.total_scores[idx]),
+                    score_label,
                     layout: SeatCardLayout::Grid {
                         cols: GRID_COLS as u8,
                         rows: GRID_ROWS as u8,
@@ -525,6 +542,33 @@ impl GameModule for SkyjoGame {
                 seat
             })
             .collect();
+        let show_podium = matches!(state.phase, SkyjoPhase::RoundEnd | SkyjoPhase::GameOver);
+        let stage_mode = if show_podium {
+            platform_core::StageMode::RoundPodium
+        } else if state.phase == SkyjoPhase::Playing {
+            platform_core::StageMode::ActiveHeroGrid
+        } else {
+            platform_core::StageMode::TableRing
+        };
+        let min_hidden = state
+            .grids
+            .iter()
+            .map(|g| {
+                g.iter()
+                    .filter(|s| matches!(s, GridSlot::Hidden(_)))
+                    .count()
+            })
+            .min()
+            .unwrap_or(12);
+        let tension_level = if state.opener_idx.is_some() {
+            90
+        } else if min_hidden <= 2 {
+            78
+        } else if min_hidden <= 4 {
+            52
+        } else {
+            22
+        };
         TableSceneSpec {
             game_id: GAME_ID.to_owned(),
             game_title: "SKYJO".to_owned(),
@@ -539,13 +583,21 @@ impl GameModule for SkyjoGame {
             center_cards,
             seats,
             standings,
-            show_podium: matches!(state.phase, SkyjoPhase::RoundEnd | SkyjoPhase::GameOver),
+            show_podium,
             can_next_round: state.phase == SkyjoPhase::RoundEnd,
             match_over: state.phase == SkyjoPhase::GameOver,
             rule_summary,
-            current_player_id,
+            current_player_id: current_player_id.clone(),
             next_player_id,
             turn_direction: platform_core::TurnDirection::Clockwise,
+            stage_mode,
+            tension_level,
+            focus_player_id: current_player_id,
+            prompt_title: state.opener_idx.map(|_| "FINAL ROUND".to_owned()),
+            prompt_detail: state
+                .opener_idx
+                .map(|_| format!("{} turn(s) remaining", state.final_turns_left)),
+            show_direction_ring: false,
             ..TableSceneSpec::default()
         }
     }
@@ -746,8 +798,8 @@ fn apply_playing_action(
                 .with_animation(platform_core::SceneAnimationHint::MoveCard {
                     from: platform_core::SceneZone::Deck,
                     to: platform_core::SceneZone::Drawn,
-                    card_key: format!("val_{card}"),
-                    face_up: true,
+                    card_key: "back".to_owned(),
+                    face_up: false,
                     count: 1,
                 }),
             );
@@ -770,7 +822,7 @@ fn apply_playing_action(
                 .with_animation(platform_core::SceneAnimationHint::MoveCard {
                     from: platform_core::SceneZone::Discard,
                     to: platform_core::SceneZone::Drawn,
-                    card_key: format!("val_{card}"),
+                    card_key: card_key(card),
                     face_up: true,
                     count: 1,
                 }),
@@ -842,7 +894,7 @@ fn apply_swap_grid(
                     slot: slot_index,
                 },
                 to: platform_core::SceneZone::Discard,
-                card_key: format!("val_{replaced}"),
+                card_key: card_key(replaced),
                 face_up: true,
                 count: 1,
             },
@@ -852,7 +904,7 @@ fn apply_swap_grid(
                     player_id: active_id,
                     slot: slot_index,
                 },
-                card_key: format!("val_{drawn}"),
+                card_key: card_key(drawn),
                 face_up: true,
                 count: 1,
             },
@@ -904,7 +956,7 @@ fn apply_discard_and_flip(
             platform_core::SceneAnimationHint::MoveCard {
                 from: platform_core::SceneZone::Drawn,
                 to: platform_core::SceneZone::Discard,
-                card_key: format!("val_{drawn}"),
+                card_key: card_key(drawn),
                 face_up: true,
                 count: 1,
             },
@@ -913,7 +965,7 @@ fn apply_discard_and_flip(
                     player_id: active_id,
                     slot: slot_index,
                 },
-                card_key: format!("val_{revealed}"),
+                card_key: card_key(revealed),
                 face_up: true,
             },
         ]),
@@ -1161,6 +1213,7 @@ fn cleared_scene_card(owner_id: Option<PlayerId>) -> SceneCard {
         label: String::new(),
         sublabel: Some("CLEARED".to_owned()),
         accent_hex: "#1f2937".to_owned(),
+        secondary_accent_hex: None,
         owner_id,
         is_selected: false,
         is_highlighted: false,

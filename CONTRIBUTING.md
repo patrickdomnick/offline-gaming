@@ -26,15 +26,27 @@ The Cargo workspace `default-members` intentionally excludes `client-web`, `host
 
 | Command (`cargo xtask`, all OSes) | `make` Equivalent | Purpose |
 | --------------------------------- | ----------------- | ------- |
+| `cargo xtask setup --dev-tools` | `make setup` | Installs `wasm32` target, pinned `wasm-bindgen`, `playwright-core`, plus prebuilt `cargo-nextest`, `trunk`, `bacon`, and `cargo-deny` |
+| `cargo xtask doctor` | — | Checks Rust toolchain, dev tools, Node/Playwright, browser binary, cached artifacts, and Vulkan GPU / RT capabilities |
+| `cargo xtask precache` | — | Runs `cargo fetch --locked` and precompiles dev, test, `wasm-dev`/`wasm-release`, `host-headless`, and `host-tv` caches sequentially |
+| `cargo xtask build-local` | — | Stages a hardware-tailored release bundle under `dist/local-<os>-<arch>/` with starter Visual Pack, launcher scripts, and SHA-256 manifest |
+| `cargo xtask test-kit --scope <scope>` | — | Targeted testing kit (`quick`, `game --game <id>`, `web`, `tv`, `full`); keeps `docs/reports/screenshots/` clean unless `--keep-doc-screenshots` is passed |
 | `cargo xtask verify-fast` | `make verify-fast` | `contracts` + Dependabot self-test + `cargo fmt --check` + `cargo clippy` + tests (auto-uses `cargo-nextest` if installed) |
 | `cargo xtask verify-full` | `make verify-full` | Full verification: `verify-fast`, `build-web --release`, `host-tv` tests/Solari check/clippy, `host-headless` release build, E2E suite, and optional `cargo-deny` |
 | `cargo xtask verify-full --gpu --tv-gpu` | — | Same as above, with real GPU Chrome E2E (`E2E_GPU=1`) and native Bevy 3D `host-tv` GPU E2E (`tests/e2e/run-tv-gpu-e2e.mjs`) |
 | `cargo xtask build-web --dev` | — | Fast incremental `wasm-dev` build (no LTO, skips gzip budget gate) |
 | `cargo xtask dev --watch-packs` | `make dev` | Builds dev WASM bundle, starts `host-headless` with `--watch-packs`, and auto-launches `trunk serve` on `:8081` if `trunk` is installed |
-| `cargo xtask dev --tv --watch-packs` | `make run-tv` | Launches Bevy 3D `host-tv` with `desktop-audio,gamepad,dev` (`bevy/dynamic_linking`) and `--watch-packs` |
+| `cargo xtask dev --tv --watch-packs` | `make run-tv` | Launches Bevy 3D `host-tv` with `desktop-audio,gamepad,dev` (`bevy/dynamic_linking`) and `--watch-packs` (supports `--backend`, `--adapter`, `--graphics`) |
 | `cargo xtask e2e --gpu --tv` | `make e2e` | Runs Playwright browser E2E (`--gpu` sets `E2E_GPU=1`) and optional Bevy 3D `host-tv` GPU E2E (`--tv`) |
 | `node scripts/check-contracts.mjs` | `make contracts` | Fast <100 ms contract guard (6 checks) |
 | `cargo deny check` | `make audit` | Supply-chain advisories, licenses, bans, and sources check |
+
+On Windows PowerShell, `.\scripts\kit.ps1` provides convenient shortcuts for the local dev, bundle, testing kit, and interactive playtest sandbox (`node tests/e2e/playtest-sandbox.mjs`):
+
+```powershell
+.\scripts\kit.ps1 doctor
+.\scripts\kit.ps1 playtest -Game cabo -Players 2 -Bots 2 -AutoStart
+```
 
 **Handy runtime tips:**
 

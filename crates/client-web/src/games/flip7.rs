@@ -163,12 +163,20 @@ fn Flip7PhoneView(state: AppState, view: Flip7PlayerView) -> impl IntoView {
                                     <div class="target-picker-row">
                                         {target_players.into_iter().map(|tp| {
                                             let tid = tp.id.clone();
+                                            let tid_aim = tp.id.clone();
                                             let test_id = format!("flip7-target-{}", tp.id.as_str());
                                             view! {
                                                 <button
                                                     type="button"
                                                     class="btn btn-primary btn-md"
                                                     data-testid=test_id
+                                                    on:pointerenter=move |_| {
+                                                        state.send_presence(platform_core::PlayerPresence {
+                                                            activity: platform_core::PresenceActivity::AimingTarget,
+                                                            aiming_player_id: Some(tid_aim.clone()),
+                                                            ..Default::default()
+                                                        });
+                                                    }
                                                     on:click=move |_| {
                                                         state.play_cue(SfxCue::ButtonTap);
                                                         state.send_game_action(&Flip7Action::AssignActionTarget {

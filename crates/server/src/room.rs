@@ -3,9 +3,9 @@ use crate::presets::{PresetError, PresetStore};
 use crate::registry::GameRegistry;
 use platform_core::{
     AvatarId, ClientMsg, EventEntry, GameDescriptor, GameEvent, HostCommand, MAX_ROOM_SEATS,
-    PlayerAvatar, PlayerId, PlayerInfo, PlayerRole, RoomCode, RoomSnapshot, RoomStatus, RulePreset,
-    RuleValue, SceneAnimationHint, ServerMsg, SessionToken, SfxCue, TableSceneSpec, TvSnapshot,
-    VisualPackSummary,
+    PlayerAvatar, PlayerId, PlayerInfo, PlayerPresence, PlayerRole, PresenceActivity, RoomCode,
+    RoomSnapshot, RoomStatus, RulePreset, RuleValue, SceneAnimationHint, ServerMsg, SessionToken,
+    SfxCue, TableSceneSpec, TvSnapshot, VisualPackSummary,
 };
 use rand::TryRng;
 use rand::rngs::SysRng;
@@ -95,6 +95,7 @@ struct RoomState {
     recent_events: VecDeque<EventEntry>,
     active_game: Option<Box<dyn crate::registry::DynGameState>>,
     presets: PresetStore,
+    presence: BTreeMap<PlayerId, PlayerPresence>,
 }
 
 /// Shared metadata returned by HTTP `/api/info`.
@@ -118,6 +119,7 @@ struct RoomControllerInner {
     state: Mutex<RoomState>,
     avatar_photos: AvatarPhotoMap,
     tv_tx: watch::Sender<TvSnapshot>,
+    presence_tx: watch::Sender<BTreeMap<PlayerId, PlayerPresence>>,
     sfx_tx: broadcast::Sender<SfxCue>,
     bot_notify: Arc<Notify>,
     registry: GameRegistry,
@@ -173,6 +175,7 @@ impl RoomController {
             recent_events: VecDeque::with_capacity(MAX_RECENT_EVENTS),
             active_game: None,
             presets: init.presets,
+            presence: BTreeMap::new(),
         };
 
         let initial_packs = init.packs.list_summaries();
@@ -192,6 +195,7 @@ impl RoomController {
         };
 
         let (tv_tx, tv_rx) = watch::channel(initial_tv);
+        let (presence_tx, _presence_rx) = watch::channel(BTreeMap::new());
         let (sfx_tx, sfx_rx) = broadcast::channel(64);
         let avatar_photos: AvatarPhotoMap = Arc::new(RwLock::new(HashMap::new()));
 
@@ -200,6 +204,7 @@ impl RoomController {
                 state: Mutex::new(room_state),
                 avatar_photos,
                 tv_tx,
+                presence_tx,
                 sfx_tx,
                 bot_notify: Arc::new(Notify::new()),
                 registry: init.registry,
@@ -547,6 +552,8 @@ impl RoomController {
                 }
             }
             if changed {
+                state.presence.remove(&player_id);
+                self.publish_presence(&state);
                 if was_host {
                     reassign_host_if_other_connected(&mut state.participants);
                 }
@@ -676,6 +683,10 @@ impl RoomController {
                     }
                     res
                 }
+                ClientMsg::Presence { presence } => {
+                    self.handle_presence(&mut state, conn_id, presence);
+                    Ok(())
+                }
             };
 
             if let Err(message) = result {
@@ -784,13 +795,39 @@ impl RoomController {
             }
 
             if !bot_delay.is_zero() {
-                tokio::select! {
-                    _ = shutdown_rx.changed() => {
-                        if *shutdown_rx.borrow() {
-                            break;
+                if self.inner.bot_delay_ms >= 200 {
+                    // Split bot pacing into a subtle diegetic thinking posture beat before commit.
+                    let first_half = bot_delay / 2;
+                    let second_half = bot_delay - first_half;
+                    tokio::select! {
+                        _ = shutdown_rx.changed() => {
+                            if *shutdown_rx.borrow() {
+                                break;
+                            }
                         }
+                        _ = tokio::time::sleep(first_half) => {}
                     }
-                    _ = tokio::time::sleep(bot_delay) => {}
+                    if *shutdown_rx.borrow() {
+                        break;
+                    }
+                    self.emit_bot_thinking_presence();
+                    tokio::select! {
+                        _ = shutdown_rx.changed() => {
+                            if *shutdown_rx.borrow() {
+                                break;
+                            }
+                        }
+                        _ = tokio::time::sleep(second_half) => {}
+                    }
+                } else {
+                    tokio::select! {
+                        _ = shutdown_rx.changed() => {
+                            if *shutdown_rx.borrow() {
+                                break;
+                            }
+                        }
+                        _ = tokio::time::sleep(bot_delay) => {}
+                    }
                 }
             }
 
@@ -800,6 +837,101 @@ impl RoomController {
 
             if self.step_one_bot() {
                 self.inner.bot_notify.notify_one();
+            }
+        }
+    }
+
+    pub fn subscribe_presence(&self) -> watch::Receiver<BTreeMap<PlayerId, PlayerPresence>> {
+        self.inner.presence_tx.subscribe()
+    }
+
+    fn handle_presence(&self, state: &mut RoomState, conn_id: u64, mut presence: PlayerPresence) {
+        let Some(player_id) = state.connections.get(&conn_id).and_then(|c| match &c.role {
+            ConnRole::Player(pid) => Some(pid.clone()),
+            _ => None,
+        }) else {
+            return;
+        };
+        let valid_player = state.participants.iter().any(|p| p.id == player_id);
+        if !valid_player {
+            return;
+        }
+        // Sanitize bounds & drop bogus target IDs.
+        presence.focused_card_index = presence.focused_card_index.filter(|&i| i < 32);
+        presence.peeking_slot = presence.peeking_slot.filter(|&i| i < 32);
+        presence.aiming_slot = presence.aiming_slot.filter(|&i| i < 32);
+        if let Some(target_id) = presence.aiming_player_id.as_ref()
+            && !state.participants.iter().any(|p| &p.id == target_id)
+        {
+            presence.aiming_player_id = None;
+        }
+
+        if presence.activity == PresenceActivity::Idle {
+            if state.presence.remove(&player_id).is_some() {
+                self.publish_presence(state);
+            }
+        } else {
+            state.presence.insert(player_id, presence);
+            self.publish_presence(state);
+        }
+    }
+
+    fn emit_bot_thinking_presence(&self) {
+        let mut state = self.lock_state();
+        if state.status != RoomStatus::Playing {
+            return;
+        }
+        let Some(game) = state.active_game.as_ref() else {
+            return;
+        };
+        let scene = game.project_table_scene();
+        let Some(active_id) = scene.current_player_id else {
+            return;
+        };
+        let is_bot = state
+            .participants
+            .iter()
+            .any(|p| p.id == active_id && p.is_bot && p.role == PlayerRole::Player);
+        if !is_bot {
+            return;
+        }
+        let seat_card_count = scene
+            .seats
+            .iter()
+            .find(|s| s.player_id == active_id)
+            .map(|s| s.cards.len())
+            .unwrap_or(0);
+        let focused_card_index =
+            (seat_card_count > 0).then(|| (next_seed() as usize) % seat_card_count);
+        let aiming_player_id = scene.secondary_player_id.filter(|id| id != &active_id);
+        let activity = if aiming_player_id.is_some() {
+            PresenceActivity::AimingTarget
+        } else if focused_card_index.is_some() {
+            PresenceActivity::BrowsingHand
+        } else {
+            PresenceActivity::DecidingAction
+        };
+        state.presence.insert(
+            active_id,
+            PlayerPresence {
+                activity,
+                focused_card_index,
+                peeking_slot: None,
+                aiming_player_id,
+                aiming_slot: None,
+                updated_ms: 0,
+            },
+        );
+        self.publish_presence(&state);
+    }
+
+    fn publish_presence(&self, state: &RoomState) {
+        let snapshot = state.presence.clone();
+        let _ = self.inner.presence_tx.send(snapshot.clone());
+        let msg = ServerMsg::PresenceUpdate { states: snapshot };
+        for conn in state.connections.values() {
+            if matches!(conn.role, ConnRole::Tv) {
+                let _ = conn.tx.send(msg.clone());
             }
         }
     }
@@ -1147,6 +1279,9 @@ impl RoomController {
         };
 
         self.commit_game_events(state, events);
+        if state.presence.remove(&player_id).is_some() {
+            self.publish_presence(state);
+        }
         Ok(())
     }
 
@@ -1824,6 +1959,12 @@ impl RoomController {
 
         self.broadcast_room_updated(state);
         self.broadcast_game_states(state);
+
+        // Clear transient bot/turn presence once a move commits.
+        if !state.presence.is_empty() {
+            state.presence.clear();
+            self.publish_presence(state);
+        }
         self.emit_public_event(
             state,
             format!("{} started! Good luck!", descriptor.name),
@@ -1855,6 +1996,10 @@ impl RoomController {
         state.status = RoomStatus::Lobby;
         state.last_anim_hints.clear();
         state.last_move_summary = None;
+        if !state.presence.is_empty() {
+            state.presence.clear();
+            self.publish_presence(state);
+        }
 
         let max_players = self.game_seat_cap(state.selected_game_id.as_deref());
         let mut player_count = state
@@ -1914,6 +2059,12 @@ impl RoomController {
             self.broadcast_room_updated_no_tv(state);
         }
         self.broadcast_game_states(state);
+
+        // Clear transient bot/turn presence once a move commits.
+        if !state.presence.is_empty() {
+            state.presence.clear();
+            self.publish_presence(state);
+        }
 
         for event in events {
             if let Some(reveal) = event.private_reveal {

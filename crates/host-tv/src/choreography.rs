@@ -205,15 +205,36 @@ fn spawn_flying_card(
         let loader = |pack_id: &str, rel_path: &str| {
             bridge.and_then(|b| b.read_pack_asset(pack_id, rel_path))
         };
+        let pretty_label = card_key
+            .rsplit('_')
+            .next()
+            .unwrap_or(card_key)
+            .to_uppercase();
+        let accent = if card_key.contains("red")
+            || card_key.contains("boom")
+            || card_key.contains("explode")
+        {
+            "#ef4444"
+        } else if card_key.contains("green") || card_key.contains("defuse") {
+            "#22c55e"
+        } else if card_key.contains("yellow") || card_key.contains("gold") {
+            "#f59e0b"
+        } else if card_key.contains("blue") {
+            "#3b82f6"
+        } else if card_key.contains("wild") || card_key.contains("wizard") {
+            "#a855f7"
+        } else {
+            "#00c6ff"
+        };
         let face_mat = if face_up {
             cache
                 .get_or_insert_material(
                     active_pack,
                     card_key,
                     true,
-                    card_key,
+                    &pretty_label,
                     None,
-                    "#00c6ff",
+                    accent,
                     imgs,
                     mats,
                     loader,

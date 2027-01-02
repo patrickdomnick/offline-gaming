@@ -8,6 +8,10 @@ Cargo.lock.bak
 /crates/server/web-dist/*.js
 /crates/server/web-dist/*.css
 !/crates/server/web-dist/index.html
+/crates/client-web/dist-trunk
+
+# Local / release bundles
+/dist
 
 # Node / Playwright E2E
 /node_modules

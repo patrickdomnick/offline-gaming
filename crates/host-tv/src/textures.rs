@@ -299,30 +299,54 @@ pub fn build_highres_card_face_image(
     sublabel: Option<&str>,
     accent_hex: &str,
 ) -> Image {
+    build_highres_card_face_image_ex(card_key, label, sublabel, accent_hex, None)
+}
+
+/// Extended card face renderer supporting dual-color split frames (e.g. NOPE! dual cards)
+/// and bold full-bleed color-coded tiles for 10-ft living-room TV legibility (Skyjo, UNO, Flip 7).
+pub fn build_highres_card_face_image_ex(
+    card_key: &str,
+    label: &str,
+    sublabel: Option<&str>,
+    accent_hex: &str,
+    secondary_accent_hex: Option<&str>,
+) -> Image {
     let w = CARD_TEX_W;
     let h = CARD_TEX_H;
     let mut pixels = vec![0u8; (w * h * 4) as usize];
     let accent = parse_rgb(accent_hex, [66, 132, 245]);
-    let dark_ink = [22u8, 24, 44, 255];
+    let secondary = secondary_accent_hex.map(|hex| parse_rgb(hex, accent));
+    let key_l = card_key.to_ascii_lowercase();
+    let is_full_bleed =
+        key_l.starts_with("skyjo_") || key_l.starts_with("color_") || (secondary.is_some());
+    let luma =
+        (accent[0] as f32 * 0.299 + accent[1] as f32 * 0.587 + accent[2] as f32 * 0.114) / 255.0;
+    let dark_ink = [18u8, 22, 38, 255];
+    let crisp_white = [255u8, 255, 255, 255];
+    let fg_ink = if is_full_bleed && luma < 0.68 {
+        crisp_white
+    } else {
+        dark_ink
+    };
 
     for y in 0..h {
         for x in 0..w {
             let fx = x as f32;
             let fy = y as f32;
             let outer_sdf =
-                rounded_rect_sdf(fx, fy, 4.0, 4.0, w as f32 - 5.0, h as f32 - 5.0, 22.0);
+                rounded_rect_sdf(fx, fy, 3.0, 3.0, w as f32 - 4.0, h as f32 - 4.0, 24.0);
             let frame_sdf =
-                rounded_rect_sdf(fx, fy, 16.0, 16.0, w as f32 - 17.0, h as f32 - 17.0, 14.0);
+                rounded_rect_sdf(fx, fy, 14.0, 14.0, w as f32 - 15.0, h as f32 - 15.0, 16.0);
             let inner_sdf =
-                rounded_rect_sdf(fx, fy, 26.0, 26.0, w as f32 - 27.0, h as f32 - 27.0, 10.0);
+                rounded_rect_sdf(fx, fy, 28.0, 28.0, w as f32 - 29.0, h as f32 - 29.0, 12.0);
 
             let idx = ((y * w + x) as usize) * 4;
             if outer_sdf > 0.0 {
-                pixels[idx..idx + 4].copy_from_slice(&[24, 24, 34, 255]);
+                pixels[idx..idx + 4].copy_from_slice(&[20, 22, 34, 255]);
                 continue;
             }
             if frame_sdf > 0.0 {
-                // Crisp outer white border.
+                // Crisp thick outer ivory border for silhouette contrast against dark felt.
                 let sheen = 250.0 - (fy / h as f32) * 10.0;
                 pixels[idx..idx + 4].copy_from_slice(&[
                     sheen as u8,
@@ -332,34 +356,57 @@ pub fn build_highres_card_face_image(
                 ]);
                 continue;
             }
-            if inner_sdf > 0.0 {
-                // Vibrant accent frame band with slight vertical highlight.
-                let grad = 1.08 - (fy / h as f32) * 0.20;
-                pixels[idx..idx + 4].copy_from_slice(&[
-                    (accent[0] as f32 * grad).clamp(0.0, 255.0) as u8,
-                    (accent[1] as f32 * grad).clamp(0.0, 255.0) as u8,
-                    (accent[2] as f32 * grad).clamp(0.0, 255.0) as u8,
+
+            // Pick diagonal split color for dual-color NOPE! cards.
+            let active_col = if let Some(sec) = secondary {
+                if (fx / w as f32 + fy / h as f32) > 1.0 {
+                    sec
+                } else {
+                    accent
+                }
+            } else {
+                accent
+            };
+
+            if inner_sdf > 0.0 || is_full_bleed {
+                // Vibrant saturated color band / full-bleed tile with subtle sheen gradient.
+                let grad = 1.10 - (fy / h as f32) * 0.24;
+                let base_c = [
+                    (active_col[0] as f32 * grad).clamp(0.0, 255.0) as u8,
+                    (active_col[1] as f32 * grad).clamp(0.0, 255.0) as u8,
+                    (active_col[2] as f32 * grad).clamp(0.0, 255.0) as u8,
                     255,
-                ]);
+                ];
+                // Subtle bright inner gloss ring on full-bleed tiles.
+                if is_full_bleed && inner_sdf.abs() < 3.0 {
+                    pixels[idx..idx + 4].copy_from_slice(&[
+                        (base_c[0] as u16 + 48).min(255) as u8,
+                        (base_c[1] as u16 + 48).min(255) as u8,
+                        (base_c[2] as u16 + 48).min(255) as u8,
+                        255,
+                    ]);
+                } else {
+                    pixels[idx..idx + 4].copy_from_slice(&base_c);
+                }
                 continue;
             }
 
-            // Soft ivory-tinted inner card field + subtle central radial medallion.
-            let dx = (fx - w as f32 * 0.5) / 92.0;
-            let dy = (fy - h as f32 * 0.48) / 118.0;
+            // Clean bright ivory inner field with bold colored radial medallion.
+            let dx = (fx - w as f32 * 0.5) / 94.0;
+            let dy = (fy - h as f32 * 0.48) / 120.0;
             let ell = dx * dx + dy * dy;
             let field = if ell < 0.88 {
-                let tint = 0.14;
+                let tint = 0.20;
                 [
-                    (250.0 * (1.0 - tint) + accent[0] as f32 * tint) as u8,
-                    (250.0 * (1.0 - tint) + accent[1] as f32 * tint) as u8,
-                    (253.0 * (1.0 - tint) + accent[2] as f32 * tint) as u8,
+                    (252.0 * (1.0 - tint) + active_col[0] as f32 * tint) as u8,
+                    (252.0 * (1.0 - tint) + active_col[1] as f32 * tint) as u8,
+                    (255.0 * (1.0 - tint) + active_col[2] as f32 * tint) as u8,
                     255,
                 ]
-            } else if ell < 0.96 {
-                [accent[0], accent[1], accent[2], 255]
+            } else if ell < 0.99 {
+                [active_col[0], active_col[1], active_col[2], 255]
             } else {
-                let s = 252.0 - (fy / h as f32) * 12.0;
+                let s = 252.0 - (fy / h as f32) * 10.0;
                 [s as u8, s as u8, (s + 3.0).min(255.0) as u8, 255]
             };
             pixels[idx..idx + 4].copy_from_slice(&field);
@@ -367,24 +414,23 @@ pub fn build_highres_card_face_image(
     }
 
     // Draw thematic procedural vector emblem behind/above center text.
-    draw_card_emblem(&mut pixels, w, h, card_key, sublabel, accent);
+    if !is_full_bleed {
+        draw_card_emblem(&mut pixels, w, h, card_key, sublabel, accent);
+    }
 
     let trimmed = label.trim();
     let display = if trimmed.is_empty() { "?" } else { trimmed };
     let corner_text: String = display.chars().take(3).collect();
     let center_text: String = display.chars().take(5).collect();
 
-    // Corner indices (top-left + bottom-right) for readable fanned/angled cards.
-    draw_text_5x7(
-        &mut pixels,
-        w,
-        h,
-        &corner_text,
-        4,
-        38,
-        38,
-        [accent[0], accent[1], accent[2], 255],
-    );
+    let corner_col = if is_full_bleed {
+        if luma < 0.68 { crisp_white } else { dark_ink }
+    } else {
+        [accent[0], accent[1], accent[2], 255]
+    };
+
+    // High-contrast corner indices (top-left + bottom-right).
+    draw_text_5x7(&mut pixels, w, h, &corner_text, 4, 38, 38, corner_col);
     draw_text_5x7_centered(
         &mut pixels,
         w,
@@ -393,33 +439,38 @@ pub fn build_highres_card_face_image(
         4,
         (w as i32) - 58,
         (h as i32) - 54,
-        [accent[0], accent[1], accent[2], 255],
+        corner_col,
     );
 
     let has_sub = sublabel.is_some_and(|s| !s.trim().is_empty());
     let main_scale = match center_text.len() {
-        1 => 14,
-        2 => 11,
-        3 => 8,
-        4 => 6,
+        1 => 16,
+        2 => 13,
+        3 => 9,
+        4 => 7,
         _ => 5,
     };
     let main_y = if has_sub {
-        (h as i32 / 2) - 24
+        (h as i32 / 2) - 22
     } else {
         h as i32 / 2
     };
 
-    // Subtle crisp drop shadow behind central label for high readability.
+    // Crisp thick drop shadow behind central label for 10-ft readability.
+    let shadow_col = if is_full_bleed && luma < 0.68 {
+        [10, 12, 24, 210]
+    } else {
+        [accent[0], accent[1], accent[2], 150]
+    };
     draw_text_5x7_centered(
         &mut pixels,
         w,
         h,
         &center_text,
         main_scale,
-        (w as i32 / 2) + 4,
-        main_y + 5,
-        [accent[0], accent[1], accent[2], 145],
+        (w as i32 / 2) + 5,
+        main_y + 6,
+        shadow_col,
     );
     draw_text_5x7_centered(
         &mut pixels,
@@ -429,22 +480,27 @@ pub fn build_highres_card_face_image(
         main_scale,
         w as i32 / 2,
         main_y,
-        dark_ink,
+        fg_ink,
     );
 
-    // Styled sublabel pill at bottom of card.
+    // Spacious bold sublabel pill at bottom of card.
     if let Some(sub) = sublabel.map(str::trim).filter(|s| !s.is_empty()) {
-        let short_sub: String = sub.chars().take(8).collect();
-        let pill_w = (short_sub.len() as f32 * 18.0 + 34.0).clamp(108.0, 196.0);
+        let short_sub: String = sub.chars().take(10).collect();
+        let pill_w = (short_sub.len() as f32 * 22.0 + 36.0).clamp(132.0, 224.0);
         let x0 = (w as f32 - pill_w) * 0.5;
         let x1 = x0 + pill_w;
-        let y0 = 264.0;
-        let y1 = 304.0;
+        let y0 = 266.0;
+        let y1 = 314.0;
+        let pill_bg = if is_full_bleed {
+            [18, 22, 38, 220]
+        } else {
+            [accent[0], accent[1], accent[2], 255]
+        };
         for py in (y0 as u32)..=(y1 as u32).min(h - 1) {
             for px in (x0 as u32)..=(x1 as u32).min(w - 1) {
-                if rounded_rect_sdf(px as f32, py as f32, x0, y0, x1, y1, 16.0) <= 0.0 {
+                if rounded_rect_sdf(px as f32, py as f32, x0, y0, x1, y1, 18.0) <= 0.0 {
                     let idx = ((py * w + px) as usize) * 4;
-                    pixels[idx..idx + 4].copy_from_slice(&[accent[0], accent[1], accent[2], 255]);
+                    pixels[idx..idx + 4].copy_from_slice(&pill_bg);
                 }
             }
         }
@@ -455,8 +511,8 @@ pub fn build_highres_card_face_image(
             &short_sub,
             3,
             w as i32 / 2,
-            284,
-            [255, 255, 255, 255],
+            290,
+            crisp_white,
         );
     }
 

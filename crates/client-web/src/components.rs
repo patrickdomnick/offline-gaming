@@ -1834,6 +1834,7 @@ pub fn TvPlayerHud() -> impl IntoView {
                     platform_core::TurnDirection::Clockwise => "↻ CW",
                     platform_core::TurnDirection::CounterClockwise => "↺ CCW",
                 };
+                let presence_map = state.presence_map.get();
                 let cards = if let Some(sc) = scene.as_ref() {
                     sc.seats.iter().map(|seat| {
                         let profile = room_players
@@ -1842,6 +1843,13 @@ pub fn TvPlayerHud() -> impl IntoView {
                             .map(|p| p.avatar_profile.clone());
                         let is_curr = current_id.as_ref() == Some(&seat.player_id) || seat.is_active;
                         let is_next = !is_curr && next_id.as_ref() == Some(&seat.player_id);
+                        let presence_tag = presence_map.get(&seat.player_id).and_then(|pr| match pr.activity {
+                            platform_core::PresenceActivity::PeekingCard => Some("PEEKING"),
+                            platform_core::PresenceActivity::AimingTarget => Some("AIMING"),
+                            platform_core::PresenceActivity::HoldingCard => Some("HOLDING"),
+                            platform_core::PresenceActivity::BrowsingHand => Some("LOOKING"),
+                            _ => None,
+                        });
                         let color = profile
                             .as_ref()
                             .map(|p| p.base_color.clone())
@@ -1864,6 +1872,7 @@ pub fn TvPlayerHud() -> impl IntoView {
                                 <div class="hud-banner-meta">
                                     <div class="hud-banner-name">
                                         {seat.name.clone()}
+                                        {presence_tag.map(|tag| view! { <span class="hud-tag hud-tag-next">{tag}</span> })}
                                         {is_curr.then(|| view! { <span class="hud-tag hud-tag-turn">"TURN"</span> })}
                                         {is_next.then(|| view! { <span class="hud-tag hud-tag-next">"NEXT"</span> })}
                                     </div>

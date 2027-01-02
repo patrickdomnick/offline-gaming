@@ -882,7 +882,7 @@ async function playNope(session, screenshotDir, metrics) {
       break;
     }
 
-    // Legal zero-error turn flow in NOPE!: draw card if allowed, then say NOPE! if allowed.
+    // Legal zero-error turn flow in NOPE!: draw/NOPE when allowed; otherwise play a real legal action or set.
     if (await clickIfVisible(alicePage, 'nope-draw-btn')) {
       await alicePage.waitForTimeout(150);
       if (await clickIfVisible(alicePage, 'nope-say-nope-btn')) {
@@ -896,6 +896,79 @@ async function playNope(session, screenshotDir, metrics) {
       turns += 1;
       await alicePage.waitForTimeout(180);
       continue;
+    }
+
+    const handCards = alicePage.locator('[data-testid^="nope-hand-card-"]');
+    const cardCount = await handCards.count();
+    let played = false;
+    if (cardCount > 0 && (await handCards.first().isEnabled().catch(() => false))) {
+      const reqText = ((await alicePage.getByTestId('nope-requirement-badge').textContent().catch(() => '')) || '').toUpperCase();
+      const needed = reqText.includes('3') ? 3 : reqText.includes('2') ? 2 : 1;
+      const reqColors = ['RED', 'BLUE', 'GREEN', 'YELLOW'].filter((c) => reqText.includes(c));
+      const cardMeta = [];
+      for (let i = 0; i < cardCount; i++) {
+        const txt = ((await handCards.nth(i).textContent().catch(() => '')) || '').toUpperCase();
+        cardMeta.push({ idx: i, txt, isAction: txt.includes('RESET') || txt.includes('INVIS') || txt.includes('NOMINATE') });
+      }
+      // First try matching single action cards (RESET/INVIS/NOMINATE).
+      for (const m of cardMeta) {
+        if (!m.isAction || played) continue;
+        await handCards.nth(m.idx).click().catch(() => {});
+        await alicePage.waitForTimeout(30);
+        if (await isVisible(alicePage, 'nope-nominate-picker')) {
+          await clickFirstEnabled(alicePage, '[data-testid^="nope-nom-target-"]');
+        }
+        if (await clickIfVisible(alicePage, 'nope-play-action-btn')) {
+          await alicePage.waitForTimeout(160);
+          if ((await handCards.count()) !== cardCount || !(await handCards.first().isEnabled().catch(() => false))) {
+            turns += 1;
+            played = true;
+            break;
+          }
+        }
+        await handCards.nth(m.idx).click().catch(() => {});
+      }
+      // Next match exact color sets of size `needed` (max 1 color group check -> instant!).
+      if (!played) {
+        const matching = cardMeta.filter(
+          (m) => !m.isAction && (reqColors.length === 0 || reqColors.some((c) => m.txt.includes(c)))
+        );
+        if (matching.length >= needed) {
+          for (let k = 0; k < needed; k++) {
+            await handCards.nth(matching[k].idx).click().catch(() => {});
+          }
+          await alicePage.waitForTimeout(40);
+          if (await clickIfVisible(alicePage, 'nope-play-set-btn')) {
+            await alicePage.waitForTimeout(160);
+            if ((await handCards.count()) !== cardCount || !(await handCards.first().isEnabled().catch(() => false))) {
+              turns += 1;
+              played = true;
+            }
+          }
+          if (!played) {
+            for (let k = 0; k < needed; k++) {
+              await handCards.nth(matching[k].idx).click().catch(() => {});
+            }
+          }
+        }
+      }
+      // Final fallback: single card click (for ANY 1 / dual edge cases).
+      if (!played) {
+        for (const m of cardMeta) {
+          if (played) break;
+          await handCards.nth(m.idx).click().catch(() => {});
+          await alicePage.waitForTimeout(25);
+          if (await clickIfVisible(alicePage, 'nope-play-set-btn')) {
+            await alicePage.waitForTimeout(140);
+            if ((await handCards.count()) !== cardCount || !(await handCards.first().isEnabled().catch(() => false))) {
+              turns += 1;
+              played = true;
+              break;
+            }
+          }
+          await handCards.nth(m.idx).click().catch(() => {});
+        }
+      }
     }
 
     await alicePage.waitForTimeout(120);

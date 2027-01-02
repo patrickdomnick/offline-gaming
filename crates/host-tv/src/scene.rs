@@ -69,6 +69,7 @@ pub struct SeatAvatarEntity {
 pub enum CardZone {
     DrawDeck,
     DiscardPile,
+    TrumpStand,
     CenterCard {
         index: usize,
     },
@@ -88,6 +89,7 @@ pub struct TableCardEntity {
     pub label: String,
     pub sublabel: Option<String>,
     pub accent_hex: String,
+    pub secondary_accent_hex: Option<String>,
     pub face_up: bool,
     pub target_pos: Vec3,
     pub target_rot: Quat,
@@ -153,6 +155,37 @@ impl CardMaterialCache {
     where
         F: FnOnce(&str, &str) -> Option<Vec<u8>>,
     {
+        self.get_or_insert_material_ex(
+            active_pack,
+            card_key,
+            face_up,
+            label,
+            sublabel,
+            accent_hex,
+            None,
+            images,
+            materials,
+            load_bytes,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn get_or_insert_material_ex<F>(
+        &mut self,
+        active_pack: Option<&VisualPackSummary>,
+        card_key: &str,
+        face_up: bool,
+        label: &str,
+        sublabel: Option<&str>,
+        accent_hex: &str,
+        secondary_accent_hex: Option<&str>,
+        images: &mut Assets<Image>,
+        materials: &mut Assets<StandardMaterial>,
+        load_bytes: F,
+    ) -> (Handle<StandardMaterial>, bool)
+    where
+        F: FnOnce(&str, &str) -> Option<Vec<u8>>,
+    {
         let pack_id = active_pack.map(|p| p.id.clone());
         let key = CardMaterialKey {
             pack_id,
@@ -183,8 +216,12 @@ impl CardMaterialCache {
         let is_pack_texture = decoded_pack_image.is_some();
         let image = decoded_pack_image.unwrap_or_else(|| {
             if face_up {
-                crate::textures::build_highres_card_face_image(
-                    card_key, label, sublabel, accent_hex,
+                crate::textures::build_highres_card_face_image_ex(
+                    card_key,
+                    label,
+                    sublabel,
+                    accent_hex,
+                    secondary_accent_hex,
                 )
             } else {
                 crate::textures::build_highres_card_back_image(accent_hex)
@@ -194,8 +231,8 @@ impl CardMaterialCache {
         let img_handle = images.add(image);
         let mat_handle = materials.add(StandardMaterial {
             base_color_texture: Some(img_handle.clone()),
-            perceptual_roughness: if is_pack_texture { 0.30 } else { 0.28 },
-            metallic: if face_up { 0.06 } else { 0.14 },
+            perceptual_roughness: if is_pack_texture { 0.34 } else { 0.32 },
+            metallic: if face_up { 0.04 } else { 0.12 },
             ..default()
         });
 
@@ -246,6 +283,12 @@ pub struct StudioRimLight {
 pub struct ActiveSeatSpotlight {
     pub target_pos: Vec3,
 }
+
+#[derive(Component)]
+pub struct TargetSpotlight;
+
+#[derive(Component)]
+pub struct TargetReticleMarker;
 
 #[derive(Component)]
 pub struct TableFeltMarker;
@@ -524,9 +567,9 @@ pub fn setup_studio_scene(
     });
     let floor_tex = images.add(crate::textures::build_studio_floor_texture());
     let brass_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.86, 0.68, 0.32),
-        metallic: 0.90,
-        perceptual_roughness: 0.22,
+        base_color: Color::srgb(0.84, 0.66, 0.30),
+        metallic: 0.62,
+        perceptual_roughness: 0.34,
         ..default()
     });
     let dark_chrome_mat = materials.add(StandardMaterial {
@@ -743,19 +786,36 @@ pub fn setup_studio_scene(
         );
     }
 
-    // 6 sleek orbiting Turn Direction Chevrons gliding around the center well ellipse.
-    let chevron_mesh = make_mesh(&mut meshes, Cone::new(0.068, 0.22));
+    // 6 sleek flat glowing Turn Direction Chevrons hugging the center well rim (shown only when game reverses).
+    let chevron_mesh = make_mesh(&mut meshes, Cone::new(0.085, 0.24));
     for i in 0..6 {
         let entity = spawn_static_mesh(
             &mut commands,
             chevron_mesh.clone(),
             cyan_neon_mat.clone(),
-            Transform::from_xyz(0.0, TABLE_SURFACE_Y + 0.034, 0.0),
+            Transform::from_xyz(0.0, TABLE_SURFACE_Y + 0.024, 0.0)
+                .with_scale(Vec3::new(1.0, 1.0, 0.28)),
         );
         commands
             .entity(entity)
-            .insert(TurnChevronMarker { index: i });
+            .insert((TurnChevronMarker { index: i }, bevy::light::NotShadowCaster));
     }
+
+    // Diegetic glowing aiming reticle ring driven by live phone/bot AimingTarget presence.
+    let reticle_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.32, 0.56),
+        emissive: LinearRgba::new(5.5, 0.85, 2.2, 1.0),
+        unlit: true,
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(make_mesh(&mut meshes, Torus::new(0.56, 0.62))),
+        MeshMaterial3d(reticle_mat),
+        Transform::from_xyz(0.0, TABLE_SURFACE_Y + 0.03, 0.0),
+        Visibility::Hidden,
+        TargetReticleMarker,
+        bevy::light::NotShadowCaster,
+    ));
 
     // Physical sliding Dealer / Turn Puck gliding to the active seat each turn.
     let puck_entity = spawn_static_mesh(
@@ -855,23 +915,24 @@ pub fn setup_studio_scene(
         );
     }
 
-    // --- Broadcast Studio Lighting Rig ---
+    // --- Broadcast Studio Lighting Rig (tuned for GTX 1650 chiaroscuro without shadow acne) ---
     let shadows_on = !matches!(
         graphics.active_tier,
         GraphicsTier::Low | GraphicsTier::SolariPathTracing
     );
-    let contact_on = matches!(graphics.active_tier, GraphicsTier::High);
 
     commands.spawn((
         DirectionalLight {
             color: DEFAULT_KEY_LIGHT_COLOR,
-            illuminance: 5_200.0,
+            illuminance: 4_600.0,
             shadow_maps_enabled: shadows_on,
-            contact_shadows_enabled: contact_on,
+            contact_shadows_enabled: false,
+            shadow_depth_bias: 0.04,
+            shadow_normal_bias: 1.8,
             ..default()
         },
-        Transform::from_xyz(4.6, 9.6, 5.2)
-            .looking_at(Vec3::new(0.0, TABLE_SURFACE_Y, 0.0), Vec3::Y),
+        Transform::from_xyz(4.2, 9.8, 5.4)
+            .looking_at(Vec3::new(0.0, TABLE_SURFACE_Y, -0.4), Vec3::Y),
         StudioKeyLight,
     ));
 
@@ -879,7 +940,7 @@ pub fn setup_studio_scene(
     commands.spawn((
         PointLight {
             color: Color::srgb(0.12, 0.88, 1.0),
-            intensity: 850_000.0,
+            intensity: 950_000.0,
             range: 24.0,
             shadow_maps_enabled: false,
             contact_shadows_enabled: false,
@@ -887,7 +948,7 @@ pub fn setup_studio_scene(
         },
         Transform::from_xyz(-7.6, 4.4, -4.0),
         StudioRimLight {
-            base_intensity: 850_000.0,
+            base_intensity: 950_000.0,
         },
     ));
 
@@ -895,7 +956,7 @@ pub fn setup_studio_scene(
     commands.spawn((
         PointLight {
             color: Color::srgb(1.0, 0.25, 0.68),
-            intensity: 750_000.0,
+            intensity: 850_000.0,
             range: 24.0,
             shadow_maps_enabled: false,
             contact_shadows_enabled: false,
@@ -903,7 +964,7 @@ pub fn setup_studio_scene(
         },
         Transform::from_xyz(7.6, 4.2, -3.6),
         StudioRimLight {
-            base_intensity: 750_000.0,
+            base_intensity: 850_000.0,
         },
     ));
 
@@ -911,12 +972,14 @@ pub fn setup_studio_scene(
     commands.spawn((
         SpotLight {
             color: DEFAULT_SPOTLIGHT_COLOR,
-            intensity: 3_400_000.0,
-            range: 22.0,
-            inner_angle: 0.24,
-            outer_angle: 0.56,
+            intensity: 3_800_000.0,
+            range: 24.0,
+            inner_angle: 0.22,
+            outer_angle: 0.54,
             shadow_maps_enabled: shadows_on,
-            contact_shadows_enabled: contact_on,
+            contact_shadows_enabled: false,
+            shadow_depth_bias: 0.04,
+            shadow_normal_bias: 1.8,
             ..default()
         },
         Transform::from_xyz(0.0, 5.45, 0.0)
@@ -926,11 +989,28 @@ pub fn setup_studio_scene(
         },
     ));
 
-    // --- Broadcast TV Camera (tighter dramatic framing) ---
+    // Secondary Target / Duel SpotLight sweeping cleanly onto aimed opponents or duel partners.
+    commands.spawn((
+        SpotLight {
+            color: Color::srgb(1.0, 0.35, 0.60),
+            intensity: 0.0,
+            range: 22.0,
+            inner_angle: 0.16,
+            outer_angle: 0.42,
+            shadow_maps_enabled: false,
+            contact_shadows_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(0.0, 5.45, 0.0)
+            .looking_at(Vec3::new(0.0, TABLE_SURFACE_Y, -1.0), Vec3::Z),
+        TargetSpotlight,
+    ));
+
+    // --- Broadcast TV Camera (Smart Hero Framing driven by Adaptive Stage Director) ---
     let cam = commands
         .spawn((
             Camera3d::default(),
-            Transform::from_xyz(0.0, 6.2, 8.0).looking_at(Vec3::new(0.0, 0.65, -0.10), Vec3::Y),
+            Transform::from_xyz(1.5, 4.95, 11.2).looking_at(Vec3::new(1.25, 1.05, -0.55), Vec3::Y),
             StudioCamera,
         ))
         .id();
@@ -963,18 +1043,17 @@ pub fn sync_graphics_tier(
     let user_shadows = settings.as_ref().map(|s| s.shadows_enabled).unwrap_or(true);
     let shadows_on =
         user_shadows && !matches!(tier, GraphicsTier::Low | GraphicsTier::SolariPathTracing);
-    let contact_on = user_shadows && matches!(tier, GraphicsTier::High);
 
     for entity in &camera_q {
         apply_camera_tier(&mut commands, entity, tier, graphics.solari_available());
     }
     for mut key in &mut key_light_q {
         key.shadow_maps_enabled = shadows_on;
-        key.contact_shadows_enabled = contact_on;
+        key.contact_shadows_enabled = false;
     }
     for mut spot in &mut spot_q {
         spot.shadow_maps_enabled = shadows_on;
-        spot.contact_shadows_enabled = contact_on;
+        spot.contact_shadows_enabled = false;
     }
     let rim_scale = match tier {
         GraphicsTier::Low => 0.55,
@@ -1329,13 +1408,14 @@ fn resolve_card_cap_materials(
 
     let face_mat = if card.face_up {
         cache
-            .get_or_insert_material(
+            .get_or_insert_material_ex(
                 active_pack,
                 &card.card_key,
                 true,
                 &card.label,
                 card.sublabel.as_deref(),
                 &card.accent_hex,
+                card.secondary_accent_hex.as_deref(),
                 images,
                 materials,
                 loader,
@@ -1375,10 +1455,13 @@ type CardFilter = (
     Without<SeatAvatarEntity>,
     Without<DeckStackBodyMarker>,
     Without<ActiveSeatSpotlight>,
+    Without<TargetSpotlight>,
+    Without<TargetReticleMarker>,
     Without<TurnChevronMarker>,
     Without<TurnPuckMarker>,
     Without<PendantLampMarker>,
     Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::avatars::AvatarHeadMarker>,
     Without<crate::choreography::FlyingCardAnim>,
     Without<crate::choreography::SlotPulseRing>,
 );
@@ -1387,10 +1470,13 @@ type DeckBodyFilter = (
     Without<TableCardEntity>,
     Without<SeatAvatarEntity>,
     Without<ActiveSeatSpotlight>,
+    Without<TargetSpotlight>,
+    Without<TargetReticleMarker>,
     Without<TurnChevronMarker>,
     Without<TurnPuckMarker>,
     Without<PendantLampMarker>,
     Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::avatars::AvatarHeadMarker>,
     Without<crate::choreography::FlyingCardAnim>,
     Without<crate::choreography::SlotPulseRing>,
 );
@@ -1398,10 +1484,13 @@ type SeatFilter = (
     Without<TableCardEntity>,
     Without<DeckStackBodyMarker>,
     Without<ActiveSeatSpotlight>,
+    Without<TargetSpotlight>,
+    Without<TargetReticleMarker>,
     Without<TurnChevronMarker>,
     Without<TurnPuckMarker>,
     Without<PendantLampMarker>,
     Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::avatars::AvatarHeadMarker>,
     Without<crate::choreography::FlyingCardAnim>,
     Without<crate::choreography::SlotPulseRing>,
 );
@@ -1411,6 +1500,24 @@ type HandFilter = (
     Without<TableCardEntity>,
     Without<DeckStackBodyMarker>,
     Without<ActiveSeatSpotlight>,
+    Without<TargetSpotlight>,
+    Without<TargetReticleMarker>,
+    Without<TurnChevronMarker>,
+    Without<TurnPuckMarker>,
+    Without<PendantLampMarker>,
+    Without<crate::avatars::AvatarHeadMarker>,
+    Without<crate::choreography::FlyingCardAnim>,
+    Without<crate::choreography::SlotPulseRing>,
+);
+type HeadFilter = (
+    With<crate::avatars::AvatarHeadMarker>,
+    Without<crate::avatars::AvatarHandMarker>,
+    Without<SeatAvatarEntity>,
+    Without<TableCardEntity>,
+    Without<DeckStackBodyMarker>,
+    Without<ActiveSeatSpotlight>,
+    Without<TargetSpotlight>,
+    Without<TargetReticleMarker>,
     Without<TurnChevronMarker>,
     Without<TurnPuckMarker>,
     Without<PendantLampMarker>,
@@ -1418,6 +1525,8 @@ type HandFilter = (
     Without<crate::choreography::SlotPulseRing>,
 );
 type SpotlightFilter = (
+    Without<TargetSpotlight>,
+    Without<TargetReticleMarker>,
     Without<SeatAvatarEntity>,
     Without<TableCardEntity>,
     Without<DeckStackBodyMarker>,
@@ -1425,6 +1534,37 @@ type SpotlightFilter = (
     Without<TurnPuckMarker>,
     Without<PendantLampMarker>,
     Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::avatars::AvatarHeadMarker>,
+    Without<crate::choreography::FlyingCardAnim>,
+    Without<crate::choreography::SlotPulseRing>,
+);
+type TargetSpotFilter = (
+    With<TargetSpotlight>,
+    Without<ActiveSeatSpotlight>,
+    Without<TargetReticleMarker>,
+    Without<SeatAvatarEntity>,
+    Without<TableCardEntity>,
+    Without<DeckStackBodyMarker>,
+    Without<TurnChevronMarker>,
+    Without<TurnPuckMarker>,
+    Without<PendantLampMarker>,
+    Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::avatars::AvatarHeadMarker>,
+    Without<crate::choreography::FlyingCardAnim>,
+    Without<crate::choreography::SlotPulseRing>,
+);
+type ReticleFilter = (
+    With<TargetReticleMarker>,
+    Without<TargetSpotlight>,
+    Without<ActiveSeatSpotlight>,
+    Without<SeatAvatarEntity>,
+    Without<TableCardEntity>,
+    Without<DeckStackBodyMarker>,
+    Without<TurnChevronMarker>,
+    Without<TurnPuckMarker>,
+    Without<PendantLampMarker>,
+    Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::avatars::AvatarHeadMarker>,
     Without<crate::choreography::FlyingCardAnim>,
     Without<crate::choreography::SlotPulseRing>,
 );
@@ -1434,9 +1574,12 @@ type ChevronFilter = (
     Without<TableCardEntity>,
     Without<DeckStackBodyMarker>,
     Without<ActiveSeatSpotlight>,
+    Without<TargetSpotlight>,
+    Without<TargetReticleMarker>,
     Without<TurnPuckMarker>,
     Without<PendantLampMarker>,
     Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::avatars::AvatarHeadMarker>,
     Without<crate::choreography::FlyingCardAnim>,
     Without<crate::choreography::SlotPulseRing>,
 );
@@ -1446,9 +1589,12 @@ type PuckFilter = (
     Without<TableCardEntity>,
     Without<DeckStackBodyMarker>,
     Without<ActiveSeatSpotlight>,
+    Without<TargetSpotlight>,
+    Without<TargetReticleMarker>,
     Without<TurnChevronMarker>,
     Without<PendantLampMarker>,
     Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::avatars::AvatarHeadMarker>,
     Without<crate::choreography::FlyingCardAnim>,
     Without<crate::choreography::SlotPulseRing>,
 );
@@ -1458,23 +1604,34 @@ type LampFilter = (
     Without<TableCardEntity>,
     Without<DeckStackBodyMarker>,
     Without<ActiveSeatSpotlight>,
+    Without<TargetSpotlight>,
+    Without<TargetReticleMarker>,
     Without<TurnChevronMarker>,
     Without<TurnPuckMarker>,
     Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::avatars::AvatarHeadMarker>,
     Without<crate::choreography::FlyingCardAnim>,
     Without<crate::choreography::SlotPulseRing>,
 );
 
-/// Smoothly animates cards (slide, flip, Buckshot inspection lift), deck thickness beneath the
-/// top card back, avatar idle bounce & active hand gestures, orbiting direction chevrons,
-/// sliding dealer puck, pendant lamp sway, and spotlight sweep.
+/// Extra optional resources for [`animate_studio_entities`] to stay within Bevy's parameter cap.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct AnimateExtras<'w> {
+    pub presence: Option<Res<'w, crate::bridge::LatestPresenceState>>,
+    pub ambient: Option<ResMut<'w, GlobalAmbientLight>>,
+    pub settings: Option<Res<'w, crate::settings::HostSettings>>,
+    pub theme_state: Option<Res<'w, StudioThemeState>>,
+    pub tv_state: Option<Res<'w, LatestTvState>>,
+    pub choreo: Option<Res<'w, crate::choreography::ChoreographyState>>,
+}
+
+/// Smoothly animates cards (slide, flip, Buckshot inspection lift, live diegetic presence lifts),
+/// deck thickness beneath the top card back, avatar gaze/hands/twirls, dynamic tension chiaroscuro
+/// lighting, secondary target spotlight & aiming reticle, sleek direction ring, and dealer puck.
 #[allow(clippy::too_many_arguments)]
 pub fn animate_studio_entities(
     time: Res<Time>,
-    theme_state: Option<Res<StudioThemeState>>,
-    tv_state: Option<Res<LatestTvState>>,
-    choreo: Option<Res<crate::choreography::ChoreographyState>>,
-    settings: Option<Res<crate::settings::HostSettings>>,
+    mut extras: AnimateExtras,
     mut cards_q: Query<
         (
             &TableCardEntity,
@@ -1487,22 +1644,32 @@ pub fn animate_studio_entities(
     mut deck_body_q: Query<&mut Transform, DeckBodyFilter>,
     mut seats_q: Query<(&SeatAvatarEntity, &mut Transform, Option<&Children>), SeatFilter>,
     mut hand_q: Query<(&crate::avatars::AvatarHandMarker, &mut Transform), HandFilter>,
+    mut head_q: Query<(&crate::avatars::AvatarHeadMarker, &mut Transform), HeadFilter>,
     mut spotlight_q: Query<(&ActiveSeatSpotlight, &mut Transform, &mut SpotLight), SpotlightFilter>,
-    mut chevron_q: Query<(&TurnChevronMarker, &mut Transform), ChevronFilter>,
-    mut puck_q: Query<&mut Transform, PuckFilter>,
+    mut target_spot_q: Query<(&mut Transform, &mut SpotLight), TargetSpotFilter>,
+    mut reticle_q: Query<(&mut Transform, &mut Visibility), ReticleFilter>,
+    mut chevron_q: Query<(&TurnChevronMarker, &mut Transform, &mut Visibility), ChevronFilter>,
+    mut puck_q: Query<(&mut Transform, &mut Visibility), PuckFilter>,
     mut lamp_q: Query<&mut Transform, LampFilter>,
 ) {
     let dt = time.delta_secs().min(0.05);
-    let reduced = settings.as_ref().map(|s| s.reduced_motion).unwrap_or(false);
+    let reduced = extras.settings.as_ref().is_some_and(|s| s.reduced_motion);
     let lerp_t = if reduced {
         1.0
     } else {
         1.0 - (-10.0 * dt).exp()
     };
     let elapsed = time.elapsed_secs();
+    let scene = extras.tv_state.as_ref().and_then(|s| s.table_scene());
+    let tension = scene
+        .map(|sc| (sc.tension_level as f32 / 100.0).clamp(0.0, 1.0))
+        .unwrap_or(0.15);
+    let is_hazard =
+        scene.is_some_and(|sc| sc.stage_mode == platform_core::StageMode::HazardShowdown);
 
     for (card, mut tf, mut vis, children) in &mut cards_q {
-        let hidden = choreo
+        let hidden = extras
+            .choreo
             .as_ref()
             .is_some_and(|c| c.hidden_destinations.contains_key(&card.zone));
         *vis = if hidden {
@@ -1515,6 +1682,16 @@ pub fn animate_studio_entities(
         let mut goal_rot = card.target_rot;
         let mut goal_scale = card.target_scale;
 
+        // Live diegetic presence lift for focused/held/peeked slots (never reveals face-down cards!).
+        if let (CardZone::PlayerSlot { slot_index, .. }, Some(owner), Some(pres)) =
+            (card.zone, card.owner_id.as_ref(), extras.presence.as_ref())
+        {
+            let (p_lift, p_scale) =
+                crate::director::presence_card_lift(pres.get(owner), slot_index, card.face_up);
+            goal_pos += p_lift;
+            goal_scale *= p_scale;
+        }
+
         // Gentle breathing hover when a player is holding/inspecting a drawn card.
         if !reduced
             && matches!(card.zone, CardZone::CenterCard { .. })
@@ -1525,7 +1702,11 @@ pub fn animate_studio_entities(
         }
 
         // Buckshot-Roulette-style inspection lift or flip roll on targeted slots.
-        if let Some(lift) = choreo.as_ref().and_then(|c| c.slot_lifts.get(&card.zone)) {
+        if let Some(lift) = extras
+            .choreo
+            .as_ref()
+            .and_then(|c| c.slot_lifts.get(&card.zone))
+        {
             let p = (lift.elapsed / lift.duration).clamp(0.0, 1.0);
             let arc = (p * PI).sin();
             goal_pos.y += arc * lift.peak_height;
@@ -1543,8 +1724,6 @@ pub fn animate_studio_entities(
         tf.rotation = tf.rotation.slerp(goal_rot, lerp_t);
         tf.scale = tf.scale.lerp(goal_scale, lerp_t);
 
-        // Adjust separate stack body strictly BENEATH the Draw Deck top card so the top
-        // patterned card back is NEVER covered by the slab!
         if card.zone == CardZone::DrawDeck
             && let Some(children) = children
         {
@@ -1552,20 +1731,34 @@ pub fn animate_studio_entities(
             let body_scale_y = desired_depth / CARD_HEIGHT;
             for child in children.iter() {
                 if let Ok(mut body_tf) = deck_body_q.get_mut(child) {
-                    body_tf.scale.y = body_tf.scale.y + (body_scale_y - body_tf.scale.y) * lerp_t;
+                    body_tf.scale.y += (body_scale_y - body_tf.scale.y) * lerp_t;
                     body_tf.translation.y = CARD_HEIGHT * 0.5 + body_tf.scale.y * CARD_HEIGHT * 0.5;
                 }
             }
         }
     }
 
+    // Resolve aimed target from live presence or scene secondary_player_id.
+    let aimed_target_pid = extras
+        .presence
+        .as_ref()
+        .and_then(|p| crate::director::first_aimed_target(&p.states).map(|(pid, _)| pid))
+        .or_else(|| scene.and_then(|sc| sc.secondary_player_id.clone()));
+
     let mut any_highlighted = false;
+    let mut has_active_seat = false;
     let mut active_puck_pos = Vec3::new(0.0, TABLE_SURFACE_Y + 0.032, 0.0);
+    let mut target_world_pos: Option<Vec3> = None;
+
     for (seat, mut tf, children) in &mut seats_q {
         if seat.is_highlighted {
             any_highlighted = true;
         }
+        if aimed_target_pid.as_ref() == Some(&seat.player_id) {
+            target_world_pos = Some(seat.anchor_pos);
+        }
         if seat.is_active {
+            has_active_seat = true;
             let dir = Vec3::new(-seat.anchor_pos.x, 0.0, -seat.anchor_pos.z).normalize_or(Vec3::Z);
             active_puck_pos = Vec3::new(
                 seat.anchor_pos.x * 0.52 + dir.x * 0.35,
@@ -1573,9 +1766,21 @@ pub fn animate_studio_entities(
                 seat.anchor_pos.z * 0.52 + dir.z * 0.35,
             );
         }
+
+        let my_pres = extras
+            .presence
+            .as_ref()
+            .and_then(|p| p.get(&seat.player_id));
+        let customizing = my_pres
+            .is_some_and(|p| p.activity == platform_core::PresenceActivity::CustomizingAvatar);
+        let peeking =
+            my_pres.is_some_and(|p| p.activity == platform_core::PresenceActivity::PeekingCard);
+
         let phase = seat.seat_index as f32 * 0.9;
         let bob = if reduced {
             0.0
+        } else if customizing {
+            (elapsed * 7.0).sin().abs() * 0.18
         } else if seat.is_active {
             (elapsed * 4.2 + phase).sin().abs() * 0.09
         } else {
@@ -1583,28 +1788,69 @@ pub fn animate_studio_entities(
         };
         let desired_pos = seat.anchor_pos + Vec3::Y * bob;
         tf.translation = tf.translation.lerp(desired_pos, lerp_t);
-        let desired_rot = Quat::from_rotation_y(seat.yaw);
+
+        let spin = if customizing && !reduced {
+            (elapsed * 3.2).sin() * 0.55
+        } else {
+            0.0
+        };
+        let desired_rot = Quat::from_rotation_y(seat.yaw + spin);
         tf.rotation = tf.rotation.slerp(desired_rot, lerp_t);
 
         if let Some(children) = children {
             for child in children.iter() {
                 if let Ok((hand, mut h_tf)) = hand_q.get_mut(child) {
-                    let reach = if seat.is_active {
+                    let reach = if peeking {
+                        Vec3::new(0.0, 0.12, 0.24)
+                    } else if seat.is_active {
                         Vec3::new(0.0, 0.06 + (elapsed * 3.8 + hand.side).sin() * 0.035, 0.18)
                     } else {
                         Vec3::ZERO
                     };
                     h_tf.translation = h_tf.translation.lerp(hand.base_pos + reach, lerp_t);
                 }
+                if let Ok((_head, mut head_tf)) = head_q.get_mut(child) {
+                    let (pitch, yaw_off) = if peeking {
+                        (0.32, 0.0)
+                    } else if my_pres.is_some_and(|p| {
+                        matches!(
+                            p.activity,
+                            platform_core::PresenceActivity::BrowsingHand
+                                | platform_core::PresenceActivity::HoldingCard
+                        )
+                    }) {
+                        (0.18, (elapsed * 1.8).sin() * 0.14)
+                    } else if seat.is_active {
+                        (0.08, (elapsed * 1.1 + phase).sin() * 0.10)
+                    } else {
+                        (0.04, (elapsed * 0.65 + phase).sin() * 0.16)
+                    };
+                    let target_head_rot =
+                        Quat::from_rotation_y(yaw_off) * Quat::from_rotation_x(pitch);
+                    head_tf.rotation = head_tf.rotation.slerp(target_head_rot, lerp_t);
+                }
             }
         }
     }
 
-    let base_spotlight = theme_state
+    // Dynamic chiaroscuro ambient dimming scaled smoothly by game tension!
+    if let Some(ambient) = extras.ambient.as_deref_mut() {
+        let target_brightness = if scene.is_none() {
+            88.0
+        } else if is_hazard {
+            (46.0 - tension * 22.0).max(20.0)
+        } else {
+            (72.0 - tension * 34.0).max(32.0)
+        };
+        ambient.brightness += (target_brightness - ambient.brightness) * (1.0 - (-4.0 * dt).exp());
+    }
+
+    let base_spotlight = extras
+        .theme_state
         .as_ref()
         .map(|s| s.resolved.spotlight_tint)
         .unwrap_or(DEFAULT_SPOTLIGHT_COLOR);
-    let lamp_pulse = choreo.as_ref().map(|c| c.lamp_pulse).unwrap_or(0.0);
+    let lamp_pulse = extras.choreo.as_ref().map(|c| c.lamp_pulse).unwrap_or(0.0);
 
     for (spot, mut tf, mut light) in &mut spotlight_q {
         let desired_pos = Vec3::new(spot.target_pos.x * 0.32, 5.45, spot.target_pos.z * 0.32);
@@ -1612,30 +1858,63 @@ pub fn animate_studio_entities(
         let look = Transform::from_translation(tf.translation).looking_at(spot.target_pos, Vec3::Z);
         tf.rotation = tf.rotation.slerp(look.rotation, 1.0 - (-6.0 * dt).exp());
 
-        light.intensity = 3_400_000.0 * (1.0 + lamp_pulse * 0.55);
-        if any_highlighted {
-            let pulse = (elapsed * 6.0).sin() * 0.5 + 0.5;
-            light.color = blend_colors(base_spotlight, HIGHLIGHT_PULSE_COLOR, 0.35 + pulse * 0.45);
+        light.intensity = 3_800_000.0 * (1.0 + tension * 0.35 + lamp_pulse * 0.60);
+        light.outer_angle = 0.58 - tension * 0.14;
+        if is_hazard || (any_highlighted && tension > 0.7) {
+            let pulse = (elapsed * 5.5).sin() * 0.5 + 0.5;
+            light.color = blend_colors(base_spotlight, HIGHLIGHT_PULSE_COLOR, 0.35 + pulse * 0.50);
+        } else if any_highlighted {
+            let pulse = (elapsed * 4.5).sin() * 0.5 + 0.5;
+            light.color = blend_colors(base_spotlight, HIGHLIGHT_PULSE_COLOR, 0.25 + pulse * 0.35);
         } else {
             light.color = base_spotlight;
         }
     }
 
-    let dir_sign = match tv_state
-        .as_ref()
-        .and_then(|s| s.table_scene())
-        .map(|sc| sc.turn_direction)
-        .unwrap_or_default()
-    {
+    // Secondary targeting spotlight & glowing reticle ring on aimed opponent / duel partner.
+    for (mut tf, mut light) in &mut target_spot_q {
+        if let Some(tpos) = target_world_pos {
+            let desired_pos = Vec3::new(tpos.x * 0.45, 5.1, tpos.z * 0.45);
+            tf.translation = tf.translation.lerp(desired_pos, 1.0 - (-7.0 * dt).exp());
+            let look = Transform::from_translation(tf.translation).looking_at(tpos, Vec3::Z);
+            tf.rotation = tf.rotation.slerp(look.rotation, 1.0 - (-8.0 * dt).exp());
+            light.intensity += (2_600_000.0 - light.intensity) * (1.0 - (-8.0 * dt).exp());
+        } else {
+            light.intensity *= (1.0 - dt * 6.0).max(0.0);
+        }
+    }
+    for (mut tf, mut vis) in &mut reticle_q {
+        if let Some(tpos) = target_world_pos {
+            *vis = Visibility::Visible;
+            let pulse = 1.0 + (elapsed * 6.5).sin() * 0.08;
+            tf.translation = tf
+                .translation
+                .lerp(Vec3::new(tpos.x, TABLE_SURFACE_Y + 0.04, tpos.z), lerp_t);
+            tf.scale = Vec3::new(pulse, 0.4, pulse);
+        } else {
+            *vis = Visibility::Hidden;
+        }
+    }
+
+    let show_dir = scene.is_some_and(|sc| sc.show_direction_ring);
+    let dir_sign = match scene.map(|sc| sc.turn_direction).unwrap_or_default() {
         platform_core::TurnDirection::Clockwise => 1.0_f32,
         platform_core::TurnDirection::CounterClockwise => -1.0_f32,
     };
     let orbit_speed = if reduced { 0.0 } else { 0.55 * dir_sign };
-    for (chev, mut tf) in &mut chevron_q {
+    for (chev, mut tf, mut vis) in &mut chevron_q {
+        *vis = if show_dir {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if !show_dir {
+            continue;
+        }
         let angle = elapsed * orbit_speed + (chev.index as f32 / 6.0) * TAU;
         let rx = 2.18_f32;
         let rz = 1.48_f32;
-        let pos = Vec3::new(angle.cos() * rx, TABLE_SURFACE_Y + 0.036, angle.sin() * rz);
+        let pos = Vec3::new(angle.cos() * rx, TABLE_SURFACE_Y + 0.022, angle.sin() * rz);
         let tangent = Vec3::new(
             -angle.sin() * rx * dir_sign,
             0.0,
@@ -1647,7 +1926,12 @@ pub fn animate_studio_entities(
             Quat::from_rotation_y(tangent.x.atan2(tangent.z)) * Quat::from_rotation_x(FRAC_PI_2);
     }
 
-    for mut tf in &mut puck_q {
+    for (mut tf, mut vis) in &mut puck_q {
+        *vis = if has_active_seat {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
         tf.translation = tf
             .translation
             .lerp(active_puck_pos, 1.0 - (-6.0 * dt).exp());
@@ -1656,7 +1940,7 @@ pub fn animate_studio_entities(
     let sway = if reduced {
         0.0
     } else {
-        (elapsed * 0.85).sin() * 0.035 + lamp_pulse * 0.04
+        (elapsed * 0.85).sin() * 0.032 + lamp_pulse * 0.04
     };
     for mut tf in &mut lamp_q {
         tf.rotation = Quat::from_rotation_z(sway);
@@ -1669,16 +1953,18 @@ type CameraFilter = (
     Without<TableCardEntity>,
     Without<DeckStackBodyMarker>,
     Without<ActiveSeatSpotlight>,
+    Without<TargetSpotlight>,
+    Without<TargetReticleMarker>,
     Without<TurnChevronMarker>,
     Without<TurnPuckMarker>,
     Without<PendantLampMarker>,
     Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::avatars::AvatarHeadMarker>,
     Without<crate::choreography::FlyingCardAnim>,
     Without<crate::choreography::SlotPulseRing>,
 );
 
-/// Dramatic Buckshot-Roulette-style camera director: intimate Lobby framing, tight card-focused
-/// active gameplay camera that leans toward the active player and action beats, plus micro-shake.
+/// Smart Hero Framing camera director delegating to [`crate::director::compute_directed_camera`].
 pub fn update_studio_camera(
     time: Res<Time>,
     tv_state: Res<LatestTvState>,
@@ -1699,35 +1985,14 @@ pub fn update_studio_camera(
         1.0 - (-3.8 * dt).exp()
     };
 
-    let (mut desired_pos, mut desired_look) = match tv_state.table_scene() {
-        None => {
-            let sway = if reduced {
-                0.0
-            } else {
-                (elapsed * 0.22).sin() * 1.1
-            };
-            (Vec3::new(sway, 6.2, 8.0), Vec3::new(0.0, 0.65, -0.10))
-        }
-        Some(scene) if scene.show_podium => (Vec3::new(0.0, 3.1, 6.5), Vec3::new(0.0, 1.05, 0.0)),
-        Some(scene) => {
-            let mut bias_pos = Vec3::ZERO;
-            let mut bias_look = Vec3::ZERO;
-            if follow_active && let Some(active_idx) = scene.seats.iter().position(|s| s.is_active)
-            {
-                let pose = compute_seat_pose(active_idx, scene.seats.len().max(1));
-                bias_pos = Vec3::new(pose.anchor_pos.x * 0.42, -0.20, pose.anchor_pos.z * 0.24);
-                bias_look = Vec3::new(
-                    pose.card_anchor_pos.x * 0.42,
-                    0.0,
-                    pose.card_anchor_pos.z * 0.32,
-                );
-            }
-            (
-                Vec3::new(bias_pos.x, 5.10 + bias_pos.y, 6.75 + bias_pos.z),
-                Vec3::new(bias_look.x, 0.62, bias_look.z),
-            )
-        }
-    };
+    let directed = crate::director::compute_directed_camera(
+        tv_state.table_scene(),
+        elapsed,
+        follow_active,
+        reduced,
+    );
+    let mut desired_pos = directed.position;
+    let mut desired_look = directed.look_at;
 
     if let Some(ch) = choreo.as_ref() {
         if let Some(beat) = ch.focus_beat {
@@ -2115,6 +2380,7 @@ fn build_desired_cards(scene: Option<&TableSceneSpec>) -> Vec<TableCardEntity> {
             label: String::new(),
             sublabel: None,
             accent_hex: "#2d3561".to_owned(),
+            secondary_accent_hex: None,
             face_up: false,
             target_pos: Vec3::new(-0.52, TABLE_SURFACE_Y + 0.032 + stack_lift, pile_z),
             target_rot: Quat::from_rotation_z(PI),
@@ -2129,7 +2395,7 @@ fn build_desired_cards(scene: Option<&TableSceneSpec>) -> Vec<TableCardEntity> {
             .clone()
             .unwrap_or_else(|| SceneCard::face_down(None));
         let rot = if top.face_up {
-            Quat::from_rotation_y(-0.08)
+            Quat::from_rotation_x(0.28) * Quat::from_rotation_y(-0.04)
         } else {
             Quat::from_rotation_z(PI)
         };
@@ -2140,11 +2406,31 @@ fn build_desired_cards(scene: Option<&TableSceneSpec>) -> Vec<TableCardEntity> {
             label: top.label,
             sublabel: top.sublabel,
             accent_hex: top.accent_hex,
+            secondary_accent_hex: top.secondary_accent_hex,
             face_up: top.face_up,
-            target_pos: Vec3::new(0.52, TABLE_SURFACE_Y + 0.032, pile_z),
+            target_pos: Vec3::new(0.52, TABLE_SURFACE_Y + 0.065, pile_z),
             target_rot: rot,
-            target_scale: Vec3::ONE,
+            target_scale: Vec3::splat(1.06),
             stack_count: scene.discard_count.max(1),
+        });
+    }
+
+    // Dedicated upright Trump pedestal card (Wizard!)
+    if let Some(trump) = scene.trump_card.as_ref() {
+        let (t_pos, t_rot, t_scale) = crate::director::trump_stand_pose();
+        cards.push(TableCardEntity {
+            zone: CardZone::TrumpStand,
+            owner_id: trump.owner_id.clone(),
+            card_key: trump.card_key.clone(),
+            label: trump.label.clone(),
+            sublabel: trump.sublabel.clone(),
+            accent_hex: trump.accent_hex.clone(),
+            secondary_accent_hex: trump.secondary_accent_hex.clone(),
+            face_up: trump.face_up,
+            target_pos: t_pos,
+            target_rot: t_rot,
+            target_scale: t_scale,
+            stack_count: 1,
         });
     }
 
@@ -2152,35 +2438,39 @@ fn build_desired_cards(scene: Option<&TableSceneSpec>) -> Vec<TableCardEntity> {
         compute_center_card_placements(&scene.center_cards, has_deck_or_discard);
     let total_seats = scene.seats.len().max(1);
     for (index, (card, placement)) in scene.center_cards.iter().zip(center_placements).enumerate() {
-        // When a player is actively holding/inspecting a drawn card (e.g. CABO / Skyjo),
-        // float it upright directly in front of their avatar hands tilted toward their face!
         let (target_pos, target_rot, target_scale) = if card.is_selected
             && let Some(owner) = card.owner_id.as_ref()
             && let Some(seat_idx) = scene.seats.iter().position(|s| &s.player_id == owner)
         {
             let pose = compute_seat_pose(seat_idx, total_seats);
-            let pos = pose.card_anchor_pos - pose.forward * 0.36 + Vec3::Y * 0.78;
-            let flip = if card.face_up {
-                Quat::IDENTITY
-            } else {
-                Quat::from_rotation_z(PI)
-            };
-            let rot = Quat::from_rotation_y(pose.yaw) * Quat::from_rotation_x(-1.10) * flip;
-            (pos, rot, Vec3::splat(1.06))
+            let pos = pose.card_anchor_pos - pose.forward * 0.25 + Vec3::Y * 0.78;
+            let rot = crate::director::camera_readable_card_rot(0.75, card.face_up);
+            (pos, rot, Vec3::splat(1.10))
+        } else if scene.stage_mode == platform_core::StageMode::TrickArena
+            && let Some(owner) = card.owner_id.as_ref()
+            && let Some(seat_idx) = scene.seats.iter().position(|s| &s.player_id == owner)
+        {
+            let pose = compute_seat_pose(seat_idx, total_seats);
+            let toward = Vec3::new(pose.anchor_pos.x * 0.14, 0.0, pose.anchor_pos.z * 0.14);
+            (
+                placement.position + toward + Vec3::Y * 0.18,
+                crate::director::camera_readable_card_rot(0.55, card.face_up),
+                placement.scale * 1.10,
+            )
         } else {
             let lift = if card.is_selected || card.is_highlighted {
-                Vec3::Y * 0.18
+                Vec3::Y * 0.22
             } else {
-                Vec3::ZERO
+                Vec3::Y * 0.10
             };
             let scale_mul = if card.is_selected || card.is_highlighted {
-                1.14
+                1.16
             } else {
-                1.0
+                1.04
             };
             (
                 placement.position + lift,
-                placement.rotation,
+                crate::director::camera_readable_card_rot(0.42, card.face_up),
                 placement.scale * scale_mul,
             )
         };
@@ -2191,6 +2481,7 @@ fn build_desired_cards(scene: Option<&TableSceneSpec>) -> Vec<TableCardEntity> {
             label: card.label.clone(),
             sublabel: card.sublabel.clone(),
             accent_hex: card.accent_hex.clone(),
+            secondary_accent_hex: card.secondary_accent_hex.clone(),
             face_up: card.face_up,
             target_pos,
             target_rot,
@@ -2202,17 +2493,50 @@ fn build_desired_cards(scene: Option<&TableSceneSpec>) -> Vec<TableCardEntity> {
     for (seat_index, seat) in scene.seats.iter().enumerate() {
         let pose = compute_seat_pose(seat_index, total_seats);
         let placements = compute_seat_card_placements(&pose, seat.layout, &seat.cards, total_seats);
+        let use_hero_grid = seat.is_active
+            && scene.stage_mode == platform_core::StageMode::ActiveHeroGrid
+            && matches!(seat.layout, SeatCardLayout::Grid { .. });
+        let use_hero_lane =
+            seat.is_active && scene.stage_mode == platform_core::StageMode::EscalationLane;
+        let is_fan = seat.layout == SeatCardLayout::Fan;
+        let seat_card_count = seat.cards.len();
+
         for (slot_index, (card, placement)) in seat.cards.iter().zip(placements).enumerate() {
-            let lift = if card.is_selected || card.is_highlighted {
-                Vec3::Y * 0.14
+            let (mut target_pos, target_rot, mut target_scale) = if use_hero_grid {
+                if let SeatCardLayout::Grid { cols, rows } = seat.layout {
+                    crate::director::compute_hero_grid_placement(
+                        slot_index,
+                        cols as usize,
+                        rows as usize,
+                    )
+                } else {
+                    (placement.position, placement.rotation, placement.scale)
+                }
+            } else if use_hero_lane {
+                crate::director::compute_hero_lane_placement(slot_index, seat_card_count)
+            } else if is_fan {
+                crate::director::compute_held_fan_placement(
+                    &pose,
+                    slot_index,
+                    seat_card_count,
+                    total_seats,
+                    card.face_up,
+                )
+            } else if crate::director::should_orient_card_for_tv(scene.stage_mode, card) {
+                (
+                    placement.position + Vec3::Y * 0.08,
+                    crate::director::camera_readable_card_rot(0.42, true),
+                    placement.scale * 1.04,
+                )
             } else {
-                Vec3::ZERO
+                (placement.position, placement.rotation, placement.scale)
             };
-            let scale_mul = if card.is_selected || card.is_highlighted {
-                1.10
-            } else {
-                1.0
-            };
+
+            if card.is_selected || card.is_highlighted {
+                target_pos += Vec3::Y * 0.14;
+                target_scale *= 1.10;
+            }
+
             cards.push(TableCardEntity {
                 zone: CardZone::PlayerSlot {
                     seat_index,
@@ -2226,10 +2550,11 @@ fn build_desired_cards(scene: Option<&TableSceneSpec>) -> Vec<TableCardEntity> {
                 label: card.label.clone(),
                 sublabel: card.sublabel.clone(),
                 accent_hex: card.accent_hex.clone(),
+                secondary_accent_hex: card.secondary_accent_hex.clone(),
                 face_up: card.face_up,
-                target_pos: placement.position + lift,
-                target_rot: placement.rotation,
-                target_scale: placement.scale * scale_mul,
+                target_pos,
+                target_rot,
+                target_scale,
                 stack_count: 1,
             });
         }
@@ -2238,20 +2563,10 @@ fn build_desired_cards(scene: Option<&TableSceneSpec>) -> Vec<TableCardEntity> {
     cards
 }
 
-/// Distributes player seats evenly around the elliptical studio table (symmetric from broadcast camera).
+/// Distributes player seats across the visible far/side arc for 1–4 seats (zero cropped avatars!)
+/// and symmetrically around the full ellipse for 5–8 seats.
 fn seat_angle(seat_index: usize, total: usize) -> f32 {
-    if total == 1 {
-        return 0.0;
-    }
-    if total == 2 {
-        return if seat_index == 0 {
-            -FRAC_PI_2
-        } else {
-            FRAC_PI_2
-        };
-    }
-    let step = TAU / total as f32;
-    PI + step * (seat_index as f32) + step * 0.5
+    crate::director::visible_arc_angle(seat_index, total)
 }
 
 fn avatar_color(avatar: AvatarId, connected: bool) -> Color {

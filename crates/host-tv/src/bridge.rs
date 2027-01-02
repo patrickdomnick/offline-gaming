@@ -1,8 +1,10 @@
 use bevy::prelude::{Message, MessageWriter, ResMut, Resource};
 use offline_gaming_server::ThreadedServer;
 use platform_core::{
-    HostCommand, MAX_ROOM_SEATS, SfxCue, TableSceneSpec, TvSnapshot, VisualPackSummary,
+    HostCommand, MAX_ROOM_SEATS, PlayerId, PlayerPresence, SfxCue, TableSceneSpec, TvSnapshot,
+    VisualPackSummary,
 };
+use std::collections::BTreeMap;
 
 /// Bevy resource holding the in-process threaded game server when running live.
 #[derive(Resource, Default)]
@@ -21,6 +23,12 @@ impl ServerBridge {
         self.server
             .as_mut()
             .and_then(ThreadedServer::try_latest_tv_snapshot)
+    }
+
+    pub fn try_latest_presence(&mut self) -> Option<BTreeMap<PlayerId, PlayerPresence>> {
+        self.server
+            .as_mut()
+            .and_then(ThreadedServer::try_latest_presence)
     }
 
     pub fn try_recv_sfx(&mut self) -> Option<SfxCue> {
@@ -176,16 +184,45 @@ pub fn resolve_game_title(
     "Offline Gaming Arena".to_owned()
 }
 
-/// Polls the in-process threaded server once per frame and forwards state + SFX cues into ECS.
+/// Latest ephemeral diegetic presence cues streamed from smartphones and AI bots.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct LatestPresenceState {
+    pub states: BTreeMap<PlayerId, PlayerPresence>,
+    pub revision: u64,
+    pub changed: bool,
+}
+
+impl LatestPresenceState {
+    pub fn apply(&mut self, states: BTreeMap<PlayerId, PlayerPresence>) {
+        self.states = states;
+        self.revision = self.revision.saturating_add(1);
+        self.changed = true;
+    }
+
+    pub fn get(&self, player_id: &PlayerId) -> Option<&PlayerPresence> {
+        self.states.get(player_id)
+    }
+}
+
+/// Polls the in-process threaded server once per frame and forwards state, presence, and SFX cues into ECS.
 pub fn poll_server_state(
     mut bridge: ResMut<ServerBridge>,
     mut tv_state: ResMut<LatestTvState>,
+    mut presence_state: Option<ResMut<LatestPresenceState>>,
     mut sfx_writer: MessageWriter<SfxCueMessage>,
 ) {
     tv_state.changed = false;
+    if let Some(p) = presence_state.as_deref_mut() {
+        p.changed = false;
+    }
 
     if let Some(snapshot) = bridge.try_latest_tv_snapshot() {
         tv_state.apply_snapshot(snapshot);
+    }
+    if let Some(states) = bridge.try_latest_presence()
+        && let Some(p) = presence_state.as_deref_mut()
+    {
+        p.apply(states);
     }
 
     while let Some(cue) = bridge.try_recv_sfx() {

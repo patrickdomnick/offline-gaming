@@ -253,6 +253,11 @@ fn SkyjoPhoneView(state: AppState, view: SkyjoPlayerView) -> impl IntoView {
                                                         state.send_game_action(&SkyjoAction::SwapGrid { slot_index: idx });
                                                     } else if can_decide_drawn {
                                                         selected_slot.set(Some(idx));
+                                                        state.send_presence(platform_core::PlayerPresence {
+                                                            activity: platform_core::PresenceActivity::BrowsingHand,
+                                                            focused_card_index: Some(idx),
+                                                            ..Default::default()
+                                                        });
                                                     }
                                                 }
                                             >
@@ -313,35 +318,38 @@ fn SkyjoPhoneView(state: AppState, view: SkyjoPlayerView) -> impl IntoView {
                             </div>
                         })}
 
-                        <div class="opponents-strip">
-                            {view.players.into_iter().filter(|p| my_id.as_ref() != Some(&p.id)).map(|opp| {
-                                let is_active = view.active_player_id.as_ref() == Some(&opp.id);
-                                let cls = if is_active { "opp-panel active-turn" } else { "opp-panel" };
-                                view! {
-                                    <div class=cls>
-                                        <div class="opp-head">
-                                            <AvatarChip avatar=opp.avatar size_class="avatar-xs" />
-                                            <span class="opp-name">
-                                                {opp.name}
-                                                {(opp.cleared_columns > 0).then(|| view! { <span class="sum-badge badge-good">{format!("{}C", opp.cleared_columns)}</span> })}
-                                            </span>
-                                            <span class="opp-score">{format!("V{} · T{}", opp.visible_sum, opp.total_score)}</span>
+                        <details class="table-glance-drawer">
+                            <summary>"Table Glance · Watch TV"</summary>
+                            <div class="opponents-strip">
+                                {view.players.into_iter().filter(|p| my_id.as_ref() != Some(&p.id)).map(|opp| {
+                                    let is_active = view.active_player_id.as_ref() == Some(&opp.id);
+                                    let cls = if is_active { "opp-panel active-turn" } else { "opp-panel" };
+                                    view! {
+                                        <div class=cls>
+                                            <div class="opp-head">
+                                                <AvatarChip avatar=opp.avatar size_class="avatar-xs" />
+                                                <span class="opp-name">
+                                                    {opp.name}
+                                                    {(opp.cleared_columns > 0).then(|| view! { <span class="sum-badge badge-good">{format!("{}C", opp.cleared_columns)}</span> })}
+                                                </span>
+                                                <span class="opp-score">{format!("V{} · T{}", opp.visible_sum, opp.total_score)}</span>
+                                            </div>
+                                            <div class="skyjo-grid skyjo-grid-mini">
+                                                {opp.cards.into_iter().map(|slot| {
+                                                    if slot.cleared {
+                                                        view! { <div class="skyjo-mini-cell cleared">"✓"</div> }.into_any()
+                                                    } else if let (true, Some(val)) = (slot.face_up, slot.value) {
+                                                        view! { <div class="skyjo-mini-cell" style=format!("background: {}; color: #111;", card_accent_hex(val))>{val}</div> }.into_any()
+                                                    } else {
+                                                        view! { <div class="skyjo-mini-cell hidden">"·"</div> }.into_any()
+                                                    }
+                                                }).collect_view()}
+                                            </div>
                                         </div>
-                                        <div class="skyjo-grid skyjo-grid-mini">
-                                            {opp.cards.into_iter().map(|slot| {
-                                                if slot.cleared {
-                                                    view! { <div class="skyjo-mini-cell cleared">"✓"</div> }.into_any()
-                                                } else if let (true, Some(val)) = (slot.face_up, slot.value) {
-                                                    view! { <div class="skyjo-mini-cell" style=format!("background: {}; color: #111;", card_accent_hex(val))>{val}</div> }.into_any()
-                                                } else {
-                                                    view! { <div class="skyjo-mini-cell hidden">"·"</div> }.into_any()
-                                                }
-                                            }).collect_view()}
-                                        </div>
-                                    </div>
-                                }
-                            }).collect_view()}
-                        </div>
+                                    }
+                                }).collect_view()}
+                            </div>
+                        </details>
                     </div>
                 }.into_any()
             }}

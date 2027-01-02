@@ -335,14 +335,20 @@ fn WizardPhoneView(state: AppState, view: WizardPlayerView) -> impl IntoView {
                                             "Your hand"
                                         }}
                                     </span>
-                                    <span class="my-score-chip">{format!("{} cards", hand.len())}</span>
+                                    <span class="my-score-chip">{format!("{} card{}", hand.len(), if hand.len() == 1 { "" } else { "s" })}</span>
                                 </div>
 
                                 {move || selected_idx.get().and_then(|idx| {
                                     let card = hand_for_check.get(idx).copied()?;
                                     let is_shape = matches!(card, WizardCard::Shapeshifter);
-                                    let is_dragon_or_wizard = matches!(card, WizardCard::Wizard | WizardCard::Dragon);
-                                    if !(phase == WizardPhase::Playing && is_my_turn && (is_shape || is_dragon_or_wizard)) {
+                                    let needs_suit = matches!(
+                                        card,
+                                        WizardCard::Shapeshifter
+                                            | WizardCard::Juggler
+                                            | WizardCard::Cloud
+                                            | WizardCard::Dragon
+                                    );
+                                    if !(phase == WizardPhase::Playing && is_my_turn && needs_suit) {
                                         return None;
                                     }
                                     Some(view! {
@@ -407,9 +413,19 @@ fn WizardPhoneView(state: AppState, view: WizardPlayerView) -> impl IntoView {
                                                 disabled=!is_legal
                                                 on:click=move |_| {
                                                     state.play_cue(SfxCue::ButtonTap);
+                                                    state.send_presence(platform_core::PlayerPresence {
+                                                        activity: platform_core::PresenceActivity::HoldingCard,
+                                                        focused_card_index: Some(idx),
+                                                        ..Default::default()
+                                                    });
                                                     if juggler_needed {
                                                         state.send_game_action(&WizardAction::JugglerPass { card_index: idx });
-                                                    } else if matches!(card, WizardCard::Shapeshifter | WizardCard::Wizard) {
+                                                    } else if matches!(
+                                                        card,
+                                                        WizardCard::Shapeshifter
+                                                            | WizardCard::Juggler
+                                                            | WizardCard::Cloud
+                                                    ) {
                                                         selected_idx.set(Some(idx));
                                                     } else {
                                                         selected_idx.set(None);

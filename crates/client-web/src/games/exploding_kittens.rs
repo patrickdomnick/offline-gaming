@@ -32,8 +32,15 @@ fn EkPhoneView(state: AppState, view: EkPlayerView) -> impl IntoView {
     let my_id = state.player_id.get();
     let is_my_turn = !is_spectator
         && view.viewer_alive
-        && my_id.as_ref() == Some(&view.active_player_id)
-        && matches!(view.phase, EkPhase::PlayerTurn);
+        && match &view.phase {
+            EkPhase::PlayerTurn => my_id.as_ref() == Some(&view.active_player_id),
+            EkPhase::FavorGiveCard { target_player, .. } => my_id.as_ref() == Some(target_player),
+            EkPhase::DefuseInsert { player } => my_id.as_ref() == Some(player),
+            EkPhase::Combo3Guess { requester, .. } => my_id.as_ref() == Some(requester),
+            EkPhase::Combo5Pick { requester, .. } => my_id.as_ref() == Some(requester),
+            EkPhase::NopeWindow => view.can_pass_nope,
+            EkPhase::RoundEnd | EkPhase::GameOver => false,
+        };
 
     let active_name = lookup_name(
         view.players.iter().map(|p| (&p.id, p.name.as_str())),
@@ -150,7 +157,7 @@ fn EkPhoneView(state: AppState, view: EkPlayerView) -> impl IntoView {
                 view! {
                     <div class="table-play-flow">
                         <div class="status-ribbon-row">
-                            <span class="pill-chip pill-danger">{format!("💣 {ek_left} KITTEN(S) IN {deck_count}")}</span>
+                            <span class="pill-chip pill-danger">{format!("💣 {ek_left} {} IN {deck_count}", if ek_left == 1 { "KITTEN" } else { "KITTENS" })}</span>
                             {(turns_owed > 1).then(|| view! {
                                 <span class="pill-chip pill-warn">{format!("TURNS OWED: {turns_owed}")}</span>
                             })}
@@ -544,7 +551,7 @@ fn EkTvStage(view: EkTvView) -> impl IntoView {
             <EventTicker />
 
             <div class="status-ribbon-row">
-                <span class="pill-chip pill-danger">{format!("💣 {} KITTEN(S) LEFT", view.exploding_kittens_in_deck)}</span>
+                <span class="pill-chip pill-danger">{format!("💣 {} {} LEFT", view.exploding_kittens_in_deck, if view.exploding_kittens_in_deck == 1 { "KITTEN" } else { "KITTENS" })}</span>
                 {view.party_pack_active.then(|| view! { <span class="pill-chip pill-good">"PARTY PACK"</span> })}
             </div>
 

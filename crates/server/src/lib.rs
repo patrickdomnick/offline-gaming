@@ -15,9 +15,10 @@ pub use packs::{PackError, PackStore};
 pub use registry::{DynGame, DynGameState, GameRegistry};
 
 use mdns::MdnsHandle;
-use platform_core::{HostCommand, SfxCue, TvSnapshot};
+use platform_core::{HostCommand, PlayerId, PlayerPresence, SfxCue, TvSnapshot};
 use presets::PresetStore;
 use room::{RoomController, RoomInit, generate_room_code};
+use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::thread::JoinHandle as ThreadJoinHandle;
@@ -86,6 +87,7 @@ pub struct ServerHandle {
     pub primary_join_url: String,
     pub qr_svg: String,
     pub tv_rx: watch::Receiver<TvSnapshot>,
+    pub presence_rx: watch::Receiver<BTreeMap<PlayerId, PlayerPresence>>,
     pub sfx_rx: broadcast::Receiver<SfxCue>,
     pub host_cmd_tx: mpsc::UnboundedSender<HostCommand>,
     pub packs: PackStore,
@@ -124,6 +126,7 @@ pub struct ThreadedServer {
     pub primary_join_url: String,
     pub qr_svg: String,
     tv_rx: watch::Receiver<TvSnapshot>,
+    presence_rx: watch::Receiver<BTreeMap<PlayerId, PlayerPresence>>,
     sfx_rx: broadcast::Receiver<SfxCue>,
     host_cmd_tx: mpsc::UnboundedSender<HostCommand>,
     packs: PackStore,
@@ -142,6 +145,14 @@ impl ThreadedServer {
     pub fn try_latest_tv_snapshot(&mut self) -> Option<TvSnapshot> {
         match self.tv_rx.has_changed() {
             Ok(true) => Some(self.tv_rx.borrow_and_update().clone()),
+            _ => None,
+        }
+    }
+
+    /// Returns a fresh ephemeral diegetic presence map only if it changed since the previous poll.
+    pub fn try_latest_presence(&mut self) -> Option<BTreeMap<PlayerId, PlayerPresence>> {
+        match self.presence_rx.has_changed() {
+            Ok(true) => Some(self.presence_rx.borrow_and_update().clone()),
             _ => None,
         }
     }
@@ -258,6 +269,7 @@ pub async fn start_server(config: ServerConfig) -> Result<ServerHandle, ServerEr
         packs: packs.clone(),
         bot_delay_ms: config.bot_delay_ms,
     });
+    let presence_rx = room.subscribe_presence();
 
     let avatar_photos = room.avatar_photos_handle();
     let router = http::build_router(room.clone(), config.web_dir);
@@ -350,6 +362,7 @@ pub async fn start_server(config: ServerConfig) -> Result<ServerHandle, ServerEr
         primary_join_url,
         qr_svg,
         tv_rx,
+        presence_rx,
         sfx_rx,
         host_cmd_tx,
         packs,
@@ -399,6 +412,7 @@ pub fn spawn_server_thread(config: ServerConfig) -> Result<ThreadedServer, Serve
                     primary_join_url: handle.primary_join_url.clone(),
                     qr_svg: handle.qr_svg.clone(),
                     tv_rx: handle.tv_rx.clone(),
+                    presence_rx: handle.presence_rx.clone(),
                     sfx_rx: handle.sfx_rx.resubscribe(),
                     host_cmd_tx: handle.host_cmd_tx.clone(),
                     packs: handle.packs.clone(),
@@ -425,6 +439,7 @@ pub fn spawn_server_thread(config: ServerConfig) -> Result<ThreadedServer, Serve
         primary_join_url: startup.primary_join_url,
         qr_svg: startup.qr_svg,
         tv_rx: startup.tv_rx,
+        presence_rx: startup.presence_rx,
         sfx_rx: startup.sfx_rx,
         host_cmd_tx: startup.host_cmd_tx,
         packs: startup.packs,
@@ -441,6 +456,7 @@ struct ThreadedStartup {
     primary_join_url: String,
     qr_svg: String,
     tv_rx: watch::Receiver<TvSnapshot>,
+    presence_rx: watch::Receiver<BTreeMap<PlayerId, PlayerPresence>>,
     sfx_rx: broadcast::Receiver<SfxCue>,
     host_cmd_tx: mpsc::UnboundedSender<HostCommand>,
     packs: PackStore,

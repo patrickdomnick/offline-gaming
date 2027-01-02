@@ -1,12 +1,32 @@
-use clap::{Parser, Subcommand};
+mod doctor;
+mod local_build;
+mod tools;
+
+use clap::{Parser, Subcommand, ValueEnum};
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use local_build::{LocalBuildArgs, build_local_bundle};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode};
+use std::time::Instant;
+use tools::{
+    cargo_bin_dir, cargo_cmd, command_exists, dir_size_bytes, format_bytes, install_bacon,
+    install_cargo_deny, install_cargo_nextest, install_trunk, install_wasm_bindgen, npm_cmd,
+    run_cmd, target_dir,
+};
 
-const WASM_BINDGEN_VERSION: &str = "0.2.132";
 const DEFAULT_MAX_GZIP_KB: u64 = 2500;
+const KNOWN_GAMES: &[&str] = &[
+    "cabo",
+    "uno",
+    "flip7",
+    "flip7-vengeance",
+    "nope",
+    "skyjo",
+    "exploding-kittens",
+    "wizard",
+];
 
 #[derive(Debug, Parser)]
 #[command(
@@ -18,10 +38,37 @@ struct Cli {
     cmd: Task,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum TestScope {
+    Quick,
+    Game,
+    Web,
+    Tv,
+    Full,
+}
+
 #[derive(Debug, Subcommand)]
 enum Task {
-    /// Install wasm32 target, pinned wasm-bindgen-cli, and Node E2E dependencies.
-    Setup,
+    /// Install wasm32 target, pinned wasm-bindgen-cli, Node E2E deps, and optional dev tools.
+    Setup {
+        /// Also install prebuilt cargo-nextest, trunk, bacon, and cargo-deny.
+        #[arg(long)]
+        dev_tools: bool,
+    },
+    /// Inspect local toolchain, dev tools, cached artifacts, browsers, and GPU capabilities.
+    Doctor,
+    /// Fetch all crates and precompile dev, test, WASM, headless, and host-tv artifacts.
+    Precache {
+        /// Include the `solari` feature when building release `host-tv`.
+        #[arg(long)]
+        include_solari: bool,
+        /// Skip building the release `host-tv` binary during precaching.
+        #[arg(long)]
+        skip_tv_release: bool,
+        /// Optional CARGO_BUILD_JOBS limit for memory-constrained machines.
+        #[arg(long)]
+        jobs: Option<u32>,
+    },
     /// Build crates/client-web WASM bundle and copy static assets to web-dist.
     BuildWeb {
         /// Use fast incremental wasm-dev profile (skips gzip budget failure).
@@ -36,6 +83,48 @@ enum Task {
         /// Maximum allowed gzipped WASM size in KiB for release builds.
         #[arg(long, default_value_t = DEFAULT_MAX_GZIP_KB)]
         max_gzip_kb: u64,
+    },
+    /// Build a self-contained hardware-tailored local release bundle with launcher scripts.
+    BuildLocal {
+        /// Output directory (defaults to dist/local-<os>-<arch>).
+        #[arg(long)]
+        out_dir: Option<PathBuf>,
+        /// Include experimental Solari ray-tracing feature in host-tv.
+        #[arg(long)]
+        solari: bool,
+        /// Preferred GPU adapter substring (auto-detected from vulkaninfo if omitted).
+        #[arg(long)]
+        adapter: Option<String>,
+        /// Default graphics tier for host-tv launchers (auto, low, medium, high, solari).
+        #[arg(long)]
+        graphics: Option<String>,
+    },
+    /// Run targeted or full local verification using the testing kit.
+    TestKit {
+        /// Verification scope to run.
+        #[arg(long, value_enum, default_value_t = TestScope::Quick)]
+        scope: TestScope,
+        /// Game ID (required for --scope game).
+        #[arg(long)]
+        game: Option<String>,
+        /// Enable real GPU acceleration in headless Chrome (`E2E_GPU=1`).
+        #[arg(long)]
+        gpu: bool,
+        /// Include native Bevy 3D host-tv GPU E2E when running --scope full.
+        #[arg(long)]
+        tv_gpu: bool,
+        /// Preferred GPU adapter substring for host-tv GPU E2E.
+        #[arg(long)]
+        adapter: Option<String>,
+        /// Skip the vulkan-solari probe in host-tv GPU E2E.
+        #[arg(long)]
+        skip_solari: bool,
+        /// Override modes CSV passed to run-tv-gpu-e2e.mjs.
+        #[arg(long)]
+        modes: Option<String>,
+        /// Write E2E screenshots into docs/reports/screenshots/ instead of test-results/.
+        #[arg(long)]
+        keep_doc_screenshots: bool,
     },
     /// Run fast contracts, dependabot self-test, rustfmt, clippy, and unit/integration tests.
     VerifyFast,
@@ -68,6 +157,27 @@ enum Task {
         /// HTTP/WebSocket port for the backend server.
         #[arg(long, default_value_t = 8080)]
         port: u16,
+        /// Graphics tier passed to host-tv (auto, low, medium, high, solari).
+        #[arg(long)]
+        graphics: Option<String>,
+        /// WGPU backend for host-tv (vulkan, dx12, auto).
+        #[arg(long)]
+        backend: Option<String>,
+        /// Preferred GPU adapter substring (sets WGPU_ADAPTER_NAME and WGPU_POWER_PREF=high).
+        #[arg(long)]
+        adapter: Option<String>,
+        /// Do not auto-spawn `trunk serve`.
+        #[arg(long)]
+        no_trunk: bool,
+        /// Optional override for bot move delay in milliseconds.
+        #[arg(long)]
+        bot_delay_ms: Option<u64>,
+        /// Optional custom visual packs directory.
+        #[arg(long)]
+        packs_dir: Option<PathBuf>,
+        /// Print a terminal QR code (forwarded to host-headless).
+        #[arg(long)]
+        print_qr: bool,
     },
     /// Sync docs/wiki/*.md to the GitHub Wiki repository (rewriting relative screenshot URLs).
     PublishWiki {
@@ -102,148 +212,112 @@ fn repo_root() -> PathBuf {
 
 fn run_task(root: &Path, task: Task) -> Result<(), String> {
     match task {
-        Task::Setup => cmd_setup(root),
+        Task::Setup { dev_tools } => cmd_setup(root, dev_tools),
+        Task::Doctor => doctor::cmd_doctor(root),
+        Task::Precache {
+            include_solari,
+            skip_tv_release,
+            jobs,
+        } => cmd_precache(root, include_solari, skip_tv_release, jobs),
         Task::BuildWeb {
             dev,
             release: _,
             out_dir,
             max_gzip_kb,
         } => cmd_build_web(root, dev, &out_dir, max_gzip_kb),
+        Task::BuildLocal {
+            out_dir,
+            solari,
+            adapter,
+            graphics,
+        } => build_local_bundle(
+            root,
+            LocalBuildArgs {
+                out_dir: out_dir.as_deref(),
+                solari,
+                adapter: adapter.as_deref(),
+                graphics: graphics.as_deref(),
+            },
+            |r| {
+                cmd_build_web(
+                    r,
+                    false,
+                    Path::new("crates/server/web-dist"),
+                    DEFAULT_MAX_GZIP_KB,
+                )
+            },
+        ),
+        Task::TestKit {
+            scope,
+            game,
+            gpu,
+            tv_gpu,
+            adapter,
+            skip_solari,
+            modes,
+            keep_doc_screenshots,
+        } => cmd_test_kit(
+            root,
+            TestKitOpts {
+                scope,
+                game,
+                gpu,
+                tv_gpu,
+                adapter,
+                skip_solari,
+                modes,
+                keep_doc_screenshots,
+            },
+        ),
         Task::VerifyFast => cmd_verify_fast(root),
         Task::VerifyFull { gpu, tv_gpu } => cmd_verify_full(root, gpu, tv_gpu),
-        Task::E2e { gpu, tv } => cmd_e2e(root, gpu, tv),
+        Task::E2e { gpu, tv } => cmd_e2e(root, gpu, tv, None, false, None, true),
         Task::Dev {
             tv,
             watch_packs,
             port,
-        } => cmd_dev(root, tv, watch_packs, port),
+            graphics,
+            backend,
+            adapter,
+            no_trunk,
+            bot_delay_ms,
+            packs_dir,
+            print_qr,
+        } => cmd_dev(
+            root,
+            DevOpts {
+                tv,
+                watch_packs,
+                port,
+                graphics,
+                backend,
+                adapter,
+                no_trunk,
+                bot_delay_ms,
+                packs_dir,
+                print_qr,
+            },
+        ),
         Task::PublishWiki { url } => cmd_publish_wiki(root, &url),
     }
 }
 
-fn run_cmd(mut cmd: Command, label: &str) -> Result<(), String> {
-    eprintln!("==> {label}");
-    let status = cmd
-        .status()
-        .map_err(|e| format!("failed to spawn `{label}`: {e}"))?;
-    if !status.success() {
-        return Err(format!("`{label}` failed with exit status {status}"));
-    }
-    Ok(())
-}
-
-fn command_exists(name: &str) -> bool {
-    let mut probe = if cfg!(windows) {
-        let mut c = Command::new("where");
-        c.arg(name);
-        c
-    } else {
-        let mut c = Command::new("which");
-        c.arg(name);
-        c
-    };
-    probe
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
-fn cargo_cmd(root: &Path) -> Command {
-    let mut c = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned()));
-    c.current_dir(root);
-    c
-}
-
-fn npm_cmd(root: &Path) -> Command {
-    let bin = if cfg!(windows) { "npm.cmd" } else { "npm" };
-    let mut c = Command::new(bin);
-    c.current_dir(root);
-    c
-}
-
-fn target_dir(root: &Path) -> PathBuf {
-    std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target"))
-}
-
-fn wbg_triple() -> Result<&'static str, String> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", "x86_64") => Ok("x86_64-pc-windows-msvc"),
-        ("linux", "x86_64") => Ok("x86_64-unknown-linux-musl"),
-        ("macos", "aarch64") => Ok("aarch64-apple-darwin"),
-        ("macos", "x86_64") => Ok("x86_64-apple-darwin"),
-        (os, arch) => Err(format!(
-            "unsupported platform for prebuilt wasm-bindgen-cli: {os}/{arch} (install via `cargo install --locked wasm-bindgen-cli@{WASM_BINDGEN_VERSION}`)"
-        )),
-    }
-}
-
-fn cmd_setup(root: &Path) -> Result<(), String> {
+fn cmd_setup(root: &Path, dev_tools: bool) -> Result<(), String> {
     let mut rustup = Command::new("rustup");
     rustup.args(["target", "add", "wasm32-unknown-unknown"]);
     run_cmd(rustup, "rustup target add wasm32-unknown-unknown")?;
 
-    let wbg_ok = Command::new("wasm-bindgen")
-        .arg("--version")
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .is_some_and(|v| v.contains(WASM_BINDGEN_VERSION));
+    let install_dir = cargo_bin_dir()?;
+    std::fs::create_dir_all(&install_dir)
+        .map_err(|e| format!("failed to create {}: {e}", install_dir.display()))?;
 
-    if wbg_ok {
-        eprintln!("==> wasm-bindgen {WASM_BINDGEN_VERSION} already installed");
-    } else {
-        let triple = wbg_triple()?;
-        let exe_ext = if cfg!(windows) { ".exe" } else { "" };
-        let url = format!(
-            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/{WASM_BINDGEN_VERSION}/wasm-bindgen-{WASM_BINDGEN_VERSION}-{triple}.tar.gz"
-        );
-        let install_dir = std::env::var_os("CARGO_HOME")
-            .map(|p| PathBuf::from(p).join("bin"))
-            .or_else(|| {
-                std::env::var_os("USERPROFILE")
-                    .or_else(|| std::env::var_os("HOME"))
-                    .map(|p| PathBuf::from(p).join(".cargo").join("bin"))
-            })
-            .ok_or_else(|| "could not determine Cargo bin directory".to_owned())?;
-        std::fs::create_dir_all(&install_dir)
-            .map_err(|e| format!("failed to create {}: {e}", install_dir.display()))?;
+    install_wasm_bindgen(&install_dir)?;
 
-        let tmp_dir = std::env::temp_dir().join(format!("xtask-wbg-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-        std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("failed to create temp dir: {e}"))?;
-        let archive = tmp_dir.join("wbg.tar.gz");
-
-        let mut curl = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
-        curl.args(["-fsSL", "-o"]).arg(&archive).arg(&url);
-        run_cmd(curl, "download prebuilt wasm-bindgen-cli")?;
-
-        let mut tar = Command::new(if cfg!(windows) { "tar.exe" } else { "tar" });
-        tar.args(["-xzf"]).arg(&archive).args(["-C"]).arg(&tmp_dir);
-        run_cmd(tar, "extract wasm-bindgen-cli archive")?;
-
-        let src = tmp_dir
-            .join(format!("wasm-bindgen-{WASM_BINDGEN_VERSION}-{triple}"))
-            .join(format!("wasm-bindgen{exe_ext}"));
-        let dst = install_dir.join(format!("wasm-bindgen{exe_ext}"));
-        std::fs::copy(&src, &dst)
-            .map_err(|e| format!("failed to copy {} -> {}: {e}", src.display(), dst.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = std::fs::metadata(&dst)
-                .map_err(|e| e.to_string())?
-                .permissions();
-            perms.set_mode(0o755);
-            std::fs::set_permissions(&dst, perms).map_err(|e| e.to_string())?;
-        }
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-        eprintln!(
-            "==> Installed wasm-bindgen {WASM_BINDGEN_VERSION} to {}",
-            dst.display()
-        );
+    if dev_tools {
+        install_cargo_nextest(&install_dir)?;
+        install_trunk(&install_dir)?;
+        install_bacon(&install_dir)?;
+        install_cargo_deny(&install_dir)?;
     }
 
     if root.join("package.json").is_file()
@@ -255,6 +329,133 @@ fn cmd_setup(root: &Path) -> Result<(), String> {
         run_cmd(npm, "npm ci (playwright-core, skipping browser download)")?;
     }
 
+    Ok(())
+}
+
+fn apply_jobs(cmd: &mut Command, jobs: Option<u32>) {
+    if let Some(j) = jobs {
+        cmd.env("CARGO_BUILD_JOBS", j.to_string());
+    }
+}
+
+fn cmd_precache(
+    root: &Path,
+    include_solari: bool,
+    skip_tv_release: bool,
+    jobs: Option<u32>,
+) -> Result<(), String> {
+    let started = Instant::now();
+
+    let mut fetch = cargo_cmd(root);
+    fetch.args(["fetch", "--locked"]);
+    run_cmd(fetch, "cargo fetch --locked")?;
+
+    if root.join("package.json").is_file()
+        && !root.join("node_modules/playwright-core").is_dir()
+        && command_exists(if cfg!(windows) { "npm.cmd" } else { "npm" })
+    {
+        let mut npm = npm_cmd(root);
+        npm.env("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD", "1")
+            .args(["ci", "--no-audit", "--no-fund"]);
+        run_cmd(npm, "npm ci (playwright-core, skipping browser download)")?;
+    }
+
+    // Cache both WASM profiles sequentially (leaves release WASM in web-dist).
+    cmd_build_web(
+        root,
+        true,
+        Path::new("crates/server/web-dist"),
+        DEFAULT_MAX_GZIP_KB,
+    )?;
+    cmd_build_web(
+        root,
+        false,
+        Path::new("crates/server/web-dist"),
+        DEFAULT_MAX_GZIP_KB,
+    )?;
+
+    let mut clippy = cargo_cmd(root);
+    apply_jobs(&mut clippy, jobs);
+    clippy.args(["clippy", "--all-targets", "--", "-D", "warnings"]);
+    run_cmd(clippy, "cargo clippy --all-targets -- -D warnings")?;
+
+    let mut tests = cargo_cmd(root);
+    apply_jobs(&mut tests, jobs);
+    tests.args(["test", "--no-run"]);
+    run_cmd(tests, "cargo test --no-run")?;
+
+    let mut hh_dev = cargo_cmd(root);
+    apply_jobs(&mut hh_dev, jobs);
+    hh_dev.args(["build", "-p", "host-headless"]);
+    run_cmd(hh_dev, "cargo build -p host-headless")?;
+
+    let mut hh_rel = cargo_cmd(root);
+    apply_jobs(&mut hh_rel, jobs);
+    hh_rel.args(["build", "-p", "host-headless", "--release"]);
+    run_cmd(hh_rel, "cargo build -p host-headless --release")?;
+
+    let mut tv_dev = cargo_cmd(root);
+    apply_jobs(&mut tv_dev, jobs);
+    tv_dev.args([
+        "build",
+        "-p",
+        "host-tv",
+        "--features",
+        "desktop-audio,gamepad,dev",
+    ]);
+    run_cmd(
+        tv_dev,
+        "cargo build -p host-tv --features desktop-audio,gamepad,dev",
+    )?;
+
+    let mut tv_tests = cargo_cmd(root);
+    apply_jobs(&mut tv_tests, jobs);
+    tv_tests.args(["test", "-p", "host-tv", "--no-run"]);
+    run_cmd(tv_tests, "cargo test -p host-tv --no-run")?;
+
+    let mut tv_solari_check = cargo_cmd(root);
+    apply_jobs(&mut tv_solari_check, jobs);
+    tv_solari_check.args([
+        "check",
+        "-p",
+        "host-tv",
+        "--features",
+        "desktop-audio,gamepad,solari",
+    ]);
+    run_cmd(
+        tv_solari_check,
+        "cargo check -p host-tv --features desktop-audio,gamepad,solari",
+    )?;
+
+    if !skip_tv_release {
+        let features = if include_solari {
+            "desktop-audio,gamepad,solari"
+        } else {
+            "desktop-audio,gamepad"
+        };
+        let mut tv_rel = cargo_cmd(root);
+        apply_jobs(&mut tv_rel, jobs);
+        tv_rel.args([
+            "build",
+            "-p",
+            "host-tv",
+            "--release",
+            "--features",
+            features,
+        ]);
+        run_cmd(
+            tv_rel,
+            &format!("cargo build -p host-tv --release --features {features}"),
+        )?;
+    }
+
+    let elapsed = started.elapsed();
+    let tdir = target_dir(root);
+    println!("==> Precache complete in {:.1}s", elapsed.as_secs_f64());
+    println!(
+        "    target/ cache size: {}",
+        format_bytes(dir_size_bytes(&tdir))
+    );
     Ok(())
 }
 
@@ -330,6 +531,150 @@ fn cmd_build_web(root: &Path, dev: bool, out_dir: &Path, max_gzip_kb: u64) -> Re
     Ok(())
 }
 
+struct TestKitOpts {
+    scope: TestScope,
+    game: Option<String>,
+    gpu: bool,
+    tv_gpu: bool,
+    adapter: Option<String>,
+    skip_solari: bool,
+    modes: Option<String>,
+    keep_doc_screenshots: bool,
+}
+
+fn cmd_test_kit(root: &Path, opts: TestKitOpts) -> Result<(), String> {
+    match opts.scope {
+        TestScope::Quick => cmd_verify_fast(root),
+        TestScope::Game => {
+            let game = opts.game.as_deref().ok_or_else(|| {
+                format!("--game is required (choices: {})", KNOWN_GAMES.join(", "))
+            })?;
+            if !KNOWN_GAMES.contains(&game) {
+                return Err(format!(
+                    "unknown game '{game}' (choices: {})",
+                    KNOWN_GAMES.join(", ")
+                ));
+            }
+            let pkg = format!("game-{game}");
+            let mut clippy = cargo_cmd(root);
+            clippy.args([
+                "clippy",
+                "-p",
+                &pkg,
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ]);
+            run_cmd(
+                clippy,
+                &format!("cargo clippy -p {pkg} --all-targets -- -D warnings"),
+            )?;
+            if command_exists("cargo-nextest") {
+                let mut test = cargo_cmd(root);
+                test.args(["nextest", "run", "-p", &pkg]);
+                run_cmd(test, &format!("cargo nextest run -p {pkg}"))?;
+            } else {
+                let mut test = cargo_cmd(root);
+                test.args(["test", "-p", &pkg]);
+                run_cmd(test, &format!("cargo test -p {pkg}"))?;
+            }
+            println!("==> test-kit (game={game}) PASSED");
+            Ok(())
+        }
+        TestScope::Web => {
+            let mut e2e = Command::new("node");
+            e2e.current_dir(root).arg("tests/e2e/run-e2e.mjs");
+            if opts.gpu {
+                e2e.env("E2E_GPU", "1");
+            }
+            if !opts.keep_doc_screenshots {
+                e2e.env(
+                    "E2E_SCREENSHOT_DIR",
+                    root.join("test-results/e2e-screenshots"),
+                );
+            }
+            run_cmd(
+                e2e,
+                if opts.gpu {
+                    "browser E2E (GPU)"
+                } else {
+                    "browser E2E (CPU)"
+                },
+            )?;
+            println!("==> test-kit (web) PASSED");
+            Ok(())
+        }
+        TestScope::Tv => {
+            run_tv_gpu_e2e(
+                root,
+                opts.adapter.as_deref(),
+                opts.skip_solari,
+                opts.modes.as_deref(),
+            )?;
+            println!("==> test-kit (tv) PASSED");
+            Ok(())
+        }
+        TestScope::Full => {
+            cmd_verify_fast(root)?;
+            cmd_build_web(
+                root,
+                false,
+                Path::new("crates/server/web-dist"),
+                DEFAULT_MAX_GZIP_KB,
+            )?;
+
+            let mut tv_test = cargo_cmd(root);
+            tv_test.args(["test", "-p", "host-tv"]);
+            run_cmd(tv_test, "cargo test -p host-tv")?;
+
+            let mut tv_solari = cargo_cmd(root);
+            tv_solari.args(["check", "-p", "host-tv", "--features", "solari"]);
+            run_cmd(tv_solari, "cargo check -p host-tv --features solari")?;
+
+            let mut tv_clippy = cargo_cmd(root);
+            tv_clippy.args([
+                "clippy",
+                "-p",
+                "host-tv",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ]);
+            run_cmd(
+                tv_clippy,
+                "cargo clippy -p host-tv --all-targets -- -D warnings",
+            )?;
+
+            let mut hh_build = cargo_cmd(root);
+            hh_build.args(["build", "-p", "host-headless", "--release"]);
+            run_cmd(hh_build, "cargo build -p host-headless --release")?;
+
+            cmd_e2e(
+                root,
+                opts.gpu,
+                opts.tv_gpu,
+                opts.adapter.as_deref(),
+                opts.skip_solari,
+                opts.modes.as_deref(),
+                opts.keep_doc_screenshots,
+            )?;
+
+            if command_exists("cargo-deny") {
+                let mut deny = cargo_cmd(root);
+                deny.args(["deny", "check", "advisories", "licenses", "bans", "sources"]);
+                if let Err(err) = run_cmd(deny, "cargo deny check") {
+                    eprintln!("WARN: {err}");
+                }
+            }
+
+            println!("==> test-kit (full) PASSED");
+            Ok(())
+        }
+    }
+}
+
 fn cmd_verify_fast(root: &Path) -> Result<(), String> {
     let mut contracts = Command::new("node");
     contracts
@@ -365,60 +710,60 @@ fn cmd_verify_fast(root: &Path) -> Result<(), String> {
 }
 
 fn cmd_verify_full(root: &Path, gpu: bool, tv_gpu: bool) -> Result<(), String> {
-    cmd_verify_fast(root)?;
-    cmd_build_web(
+    cmd_test_kit(
         root,
-        false,
-        Path::new("crates/server/web-dist"),
-        DEFAULT_MAX_GZIP_KB,
-    )?;
-
-    let mut tv_test = cargo_cmd(root);
-    tv_test.args(["test", "-p", "host-tv"]);
-    run_cmd(tv_test, "cargo test -p host-tv")?;
-
-    let mut tv_solari = cargo_cmd(root);
-    tv_solari.args(["check", "-p", "host-tv", "--features", "solari"]);
-    run_cmd(tv_solari, "cargo check -p host-tv --features solari")?;
-
-    let mut tv_clippy = cargo_cmd(root);
-    tv_clippy.args([
-        "clippy",
-        "-p",
-        "host-tv",
-        "--all-targets",
-        "--",
-        "-D",
-        "warnings",
-    ]);
-    run_cmd(
-        tv_clippy,
-        "cargo clippy -p host-tv --all-targets -- -D warnings",
-    )?;
-
-    let mut hh_build = cargo_cmd(root);
-    hh_build.args(["build", "-p", "host-headless", "--release"]);
-    run_cmd(hh_build, "cargo build -p host-headless --release")?;
-
-    cmd_e2e(root, gpu, tv_gpu)?;
-
-    if command_exists("cargo-deny") {
-        let mut deny = cargo_cmd(root);
-        deny.args(["deny", "check", "advisories", "licenses", "bans", "sources"]);
-        if let Err(err) = run_cmd(deny, "cargo deny check") {
-            eprintln!("WARN: {err}");
-        }
-    }
-
-    println!("==> verify-full PASSED");
-    Ok(())
+        TestKitOpts {
+            scope: TestScope::Full,
+            game: None,
+            gpu,
+            tv_gpu,
+            adapter: None,
+            skip_solari: false,
+            modes: None,
+            keep_doc_screenshots: true,
+        },
+    )
 }
 
-fn cmd_e2e(root: &Path, gpu: bool, tv: bool) -> Result<(), String> {
+fn run_tv_gpu_e2e(
+    root: &Path,
+    adapter: Option<&str>,
+    skip_solari: bool,
+    modes: Option<&str>,
+) -> Result<(), String> {
+    let mut tv_e2e = Command::new("node");
+    tv_e2e.current_dir(root).arg("tests/e2e/run-tv-gpu-e2e.mjs");
+    if let Some(a) = adapter {
+        tv_e2e.args(["--adapter", a]);
+    }
+    if skip_solari {
+        tv_e2e.arg("--skip-solari");
+    }
+    if let Some(m) = modes {
+        tv_e2e.args(["--modes", m]);
+    }
+    run_cmd(tv_e2e, "Bevy 3D host-tv GPU E2E")
+}
+
+fn cmd_e2e(
+    root: &Path,
+    gpu: bool,
+    tv: bool,
+    adapter: Option<&str>,
+    skip_solari: bool,
+    modes: Option<&str>,
+    keep_doc_screenshots: bool,
+) -> Result<(), String> {
     let mut e2e = Command::new("node");
     e2e.current_dir(root).arg("tests/e2e/run-e2e.mjs");
     if gpu {
         e2e.env("E2E_GPU", "1");
+    }
+    if !keep_doc_screenshots {
+        e2e.env(
+            "E2E_SCREENSHOT_DIR",
+            root.join("test-results/e2e-screenshots"),
+        );
     }
     run_cmd(
         e2e,
@@ -430,14 +775,25 @@ fn cmd_e2e(root: &Path, gpu: bool, tv: bool) -> Result<(), String> {
     )?;
 
     if tv {
-        let mut tv_e2e = Command::new("node");
-        tv_e2e.current_dir(root).arg("tests/e2e/run-tv-gpu-e2e.mjs");
-        run_cmd(tv_e2e, "Bevy 3D host-tv GPU E2E")?;
+        run_tv_gpu_e2e(root, adapter, skip_solari, modes)?;
     }
     Ok(())
 }
 
-fn cmd_dev(root: &Path, tv: bool, watch_packs: bool, port: u16) -> Result<(), String> {
+struct DevOpts {
+    tv: bool,
+    watch_packs: bool,
+    port: u16,
+    graphics: Option<String>,
+    backend: Option<String>,
+    adapter: Option<String>,
+    no_trunk: bool,
+    bot_delay_ms: Option<u64>,
+    packs_dir: Option<PathBuf>,
+    print_qr: bool,
+}
+
+fn cmd_dev(root: &Path, opts: DevOpts) -> Result<(), String> {
     cmd_build_web(
         root,
         true,
@@ -446,7 +802,7 @@ fn cmd_dev(root: &Path, tv: bool, watch_packs: bool, port: u16) -> Result<(), St
     )?;
 
     let mut children: Vec<Child> = Vec::new();
-    let has_trunk = command_exists("trunk");
+    let has_trunk = !opts.no_trunk && command_exists("trunk");
     if has_trunk {
         let mut trunk = Command::new("trunk");
         trunk
@@ -457,12 +813,14 @@ fn cmd_dev(root: &Path, tv: bool, watch_packs: bool, port: u16) -> Result<(), St
             .spawn()
             .map_err(|e| format!("failed to spawn trunk serve: {e}"))?;
         children.push(child);
-    } else {
-        eprintln!("==> Tip: install `trunk` for instant CSS/WASM live reload on :8081.");
+    } else if !opts.no_trunk {
+        eprintln!(
+            "==> Tip: install `trunk` (`cargo xtask setup --dev-tools`) for live reload on :8081."
+        );
     }
 
     let mut host = cargo_cmd(root);
-    if tv {
+    if opts.tv {
         host.args([
             "run",
             "-p",
@@ -471,23 +829,53 @@ fn cmd_dev(root: &Path, tv: bool, watch_packs: bool, port: u16) -> Result<(), St
             "desktop-audio,gamepad,dev",
             "--",
         ]);
+        if let Some(backend) = opts.backend.as_deref()
+            && !backend.eq_ignore_ascii_case("auto")
+        {
+            host.env("WGPU_BACKEND", backend);
+        }
+        if std::env::var_os("WGPU_POWER_PREF").is_none() || opts.adapter.is_some() {
+            host.env("WGPU_POWER_PREF", "high");
+        }
+        if let Some(adapter) = opts.adapter.as_deref() {
+            host.env("WGPU_ADAPTER_NAME", adapter);
+        }
     } else {
         host.args(["run", "-p", "host-headless", "--"]);
     }
     host.args([
         "--port",
-        &port.to_string(),
+        &opts.port.to_string(),
         "--no-mdns",
         "--web-dir",
         "crates/server/web-dist",
     ]);
-    if watch_packs {
+    if opts.tv
+        && let Some(gfx) = opts.graphics.as_deref()
+    {
+        host.args(["--graphics", gfx]);
+    }
+    if !opts.tv && opts.print_qr {
+        host.arg("--print-qr");
+    }
+    if let Some(delay) = opts.bot_delay_ms {
+        host.args(["--bot-delay-ms", &delay.to_string()]);
+    }
+    if let Some(packs_dir) = opts.packs_dir.as_deref() {
+        host.arg("--packs-dir").arg(packs_dir);
+    }
+    if opts.watch_packs {
         host.arg("--watch-packs");
     }
 
     eprintln!(
-        "==> Starting {} on http://127.0.0.1:{port}",
-        if tv { "host-tv (dev)" } else { "host-headless" }
+        "==> Starting {} on http://127.0.0.1:{}",
+        if opts.tv {
+            "host-tv (dev)"
+        } else {
+            "host-headless"
+        },
+        opts.port
     );
     let status = host
         .status()

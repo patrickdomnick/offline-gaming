@@ -760,7 +760,7 @@ impl GameModule for WizardGame {
             Vec::new()
         };
 
-        let discard_top = state.trump_card.map(|card| {
+        let trump_card = state.trump_card.map(|card| {
             let sublabel = match state.trump_suit {
                 Some(s) if !matches!(card, WizardCard::Suit { .. }) => {
                     Some(format!("TRUMP · {}", s.label()))
@@ -872,6 +872,27 @@ impl GameModule for WizardGame {
                 seat
             })
             .collect();
+        let stage_mode = if show_podium {
+            platform_core::StageMode::RoundPodium
+        } else if matches!(
+            state.phase,
+            WizardPhase::Bidding | WizardPhase::WerewolfSwap | WizardPhase::ChooseTrump
+        ) {
+            platform_core::StageMode::BiddingStage
+        } else {
+            platform_core::StageMode::TrickArena
+        };
+        let tension_level = if state.round_number >= state.total_rounds {
+            82
+        } else if !state.current_trick.is_empty()
+            && state.current_trick.len() + 1 >= state.players.len()
+        {
+            70
+        } else if matches!(state.phase, WizardPhase::Playing) {
+            42
+        } else {
+            28
+        };
         TableSceneSpec {
             game_id: GAME_ID.to_owned(),
             game_title: "Wizard".to_owned(),
@@ -881,8 +902,8 @@ impl GameModule for WizardGame {
             round_label: format!("Round {}/{}", state.round_number, state.total_rounds),
             deck_count: state.deck.len(),
             deck_back_key: "back".to_owned(),
-            discard_top,
-            discard_count: usize::from(state.trump_card.is_some()),
+            discard_top: None,
+            discard_count: 0,
             center_cards,
             seats,
             standings,
@@ -890,9 +911,14 @@ impl GameModule for WizardGame {
             can_next_round: state.phase == WizardPhase::RoundEnd,
             match_over: state.phase == WizardPhase::GameOver,
             rule_summary,
-            current_player_id,
+            current_player_id: current_player_id.clone(),
             next_player_id,
             turn_direction: platform_core::TurnDirection::Clockwise,
+            stage_mode,
+            tension_level,
+            focus_player_id: current_player_id,
+            trump_card,
+            show_direction_ring: false,
             ..TableSceneSpec::default()
         }
     }

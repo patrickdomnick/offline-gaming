@@ -327,10 +327,10 @@ fn freeze_banks_target_row_and_respects_self_target_rule() {
     assert!(state.frozen[1]);
     assert_eq!(state.active_player_idx, 0);
 
-    // Check STAYED badge on seat projection.
+    // Check FROZEN badge on seat projection.
     let scene_after = Flip7Game.project_table_scene(&state);
     assert!(scene_after.center_cards.is_empty());
-    assert_eq!(scene_after.seats[1].status_badge.as_deref(), Some("STAYED"));
+    assert_eq!(scene_after.seats[1].status_badge.as_deref(), Some("FROZEN"));
     assert_eq!(scene_after.seats[1].layout, SeatCardLayout::Row);
 }
 
