@@ -207,13 +207,18 @@ impl GameModule for CaboGame {
         }
 
         let starter_name = &state.players[next_starter].name;
-        Ok(vec![GameEvent::public(
-            format!(
-                "Round {} begins! {starter_name} goes first after initial peeks.",
-                state.round_number
-            ),
-            SfxCue::CardDeal,
-        )])
+        Ok(vec![
+            GameEvent::public(
+                format!(
+                    "Round {} begins! {starter_name} goes first after initial peeks.",
+                    state.round_number
+                ),
+                SfxCue::CardDeal,
+            )
+            .with_animation(platform_core::SceneAnimationHint::DealBurst {
+                count: (count * 4).min(24) as u8,
+            }),
+        ])
     }
 
     fn project_for_player(
@@ -645,17 +650,26 @@ fn apply_initial_peek_action(
             }
 
             let name = state.players[idx].name.clone();
-            Ok(vec![GameEvent::with_reveal(
-                format!("{name} peeked at card #{}.", slot_index + 1),
-                SfxCue::CardFlip,
-                cabo_private_reveal(
-                    player_id.clone(),
-                    player_id.clone(),
-                    slot_index,
-                    value,
-                    RevealReason::InitialPeek,
-                ),
-            )])
+            Ok(vec![
+                GameEvent::with_reveal(
+                    format!("{name} peeked at card #{}.", slot_index + 1),
+                    SfxCue::CardFlip,
+                    cabo_private_reveal(
+                        player_id.clone(),
+                        player_id.clone(),
+                        slot_index,
+                        value,
+                        RevealReason::InitialPeek,
+                    ),
+                )
+                .with_animation(platform_core::SceneAnimationHint::SelectCard {
+                    zone: platform_core::SceneZone::Hand {
+                        player_id: player_id.clone(),
+                        slot: slot_index,
+                    },
+                    label: "PEEK".to_owned(),
+                }),
+            ])
         }
         CaboAction::ConfirmReady => {
             if state.initial_ready[idx] {
@@ -776,6 +790,13 @@ fn apply_playing_action(
             state.discard.push(card);
             let name = state.players[active_idx].name.clone();
 
+            let discard_anim = platform_core::SceneAnimationHint::MoveCard {
+                from: platform_core::SceneZone::Drawn,
+                to: platform_core::SceneZone::Discard,
+                card_key: format!("rank_{card}"),
+                face_up: true,
+                count: 1,
+            };
             if let Some(ability) = card_ability(card) {
                 state.turn_stage = match ability {
                     CardAbility::PeekOwn => TurnStage::AbilityPeekOwn,
@@ -787,15 +808,18 @@ fn apply_playing_action(
                     CardAbility::SpyOther => "SPY",
                     CardAbility::Swap => "SWAP",
                 };
-                Ok(vec![GameEvent::public(
-                    format!("{name} discarded {card} and triggered {label}!"),
-                    SfxCue::AbilityTrigger,
-                )])
+                Ok(vec![
+                    GameEvent::public(
+                        format!("{name} discarded {card} and triggered {label}!"),
+                        SfxCue::AbilityTrigger,
+                    )
+                    .with_animation(discard_anim),
+                ])
             } else {
-                let mut events = vec![GameEvent::public(
-                    format!("{name} discarded {card}."),
-                    SfxCue::CardFlip,
-                )];
+                let mut events = vec![
+                    GameEvent::public(format!("{name} discarded {card}."), SfxCue::CardFlip)
+                        .with_animation(discard_anim),
+                ];
                 events.extend(finish_turn(state));
                 Ok(events)
             }
@@ -819,17 +843,26 @@ fn apply_playing_action(
                 mem.remember_own(slot_index, value);
             }
 
-            let mut events = vec![GameEvent::with_reveal(
-                format!("{name} used PEEK on card #{}.", slot_index + 1),
-                SfxCue::CardFlip,
-                cabo_private_reveal(
-                    active_id.clone(),
-                    active_id,
-                    slot_index,
-                    value,
-                    RevealReason::PeekOwn,
-                ),
-            )];
+            let mut events = vec![
+                GameEvent::with_reveal(
+                    format!("{name} used PEEK on card #{}.", slot_index + 1),
+                    SfxCue::CardFlip,
+                    cabo_private_reveal(
+                        active_id.clone(),
+                        active_id.clone(),
+                        slot_index,
+                        value,
+                        RevealReason::PeekOwn,
+                    ),
+                )
+                .with_animation(platform_core::SceneAnimationHint::SelectCard {
+                    zone: platform_core::SceneZone::Hand {
+                        player_id: active_id,
+                        slot: slot_index,
+                    },
+                    label: "PEEK".to_owned(),
+                }),
+            ];
             events.extend(finish_turn(state));
             Ok(events)
         }
@@ -861,20 +894,29 @@ fn apply_playing_action(
                 mem.remember_other(target_player.clone(), slot_index, value);
             }
 
-            let mut events = vec![GameEvent::with_reveal(
-                format!(
-                    "{active_name} used SPY on {target_name}'s card #{}.",
-                    slot_index + 1
-                ),
-                SfxCue::CardFlip,
-                cabo_private_reveal(
-                    active_id,
-                    target_player,
-                    slot_index,
-                    value,
-                    RevealReason::SpyOther,
-                ),
-            )];
+            let mut events = vec![
+                GameEvent::with_reveal(
+                    format!(
+                        "{active_name} used SPY on {target_name}'s card #{}.",
+                        slot_index + 1
+                    ),
+                    SfxCue::CardFlip,
+                    cabo_private_reveal(
+                        active_id,
+                        target_player.clone(),
+                        slot_index,
+                        value,
+                        RevealReason::SpyOther,
+                    ),
+                )
+                .with_animation(platform_core::SceneAnimationHint::SelectCard {
+                    zone: platform_core::SceneZone::Hand {
+                        player_id: target_player,
+                        slot: slot_index,
+                    },
+                    label: "SPY".to_owned(),
+                }),
+            ];
             events.extend(finish_turn(state));
             Ok(events)
         }

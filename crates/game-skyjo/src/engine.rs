@@ -738,10 +738,19 @@ fn apply_playing_action(
             state.drawn_from_discard = false;
             state.turn_stage = TurnStage::DecideDrawnCard;
             let name = state.players[active_idx].name.clone();
-            events.push(GameEvent::public(
-                format!("{name} drew a card from the deck."),
-                SfxCue::CardFlip,
-            ));
+            events.push(
+                GameEvent::public(
+                    format!("{name} drew a card from the deck."),
+                    SfxCue::CardFlip,
+                )
+                .with_animation(platform_core::SceneAnimationHint::MoveCard {
+                    from: platform_core::SceneZone::Deck,
+                    to: platform_core::SceneZone::Drawn,
+                    card_key: format!("val_{card}"),
+                    face_up: true,
+                    count: 1,
+                }),
+            );
             Ok(events)
         }
         (TurnStage::ChooseAction, SkyjoAction::TakeDiscard) => {
@@ -753,10 +762,19 @@ fn apply_playing_action(
             state.drawn_from_discard = true;
             state.turn_stage = TurnStage::PlaceDiscardCard;
             let name = &state.players[active_idx].name;
-            Ok(vec![GameEvent::public(
-                format!("{name} took {card} from the discard pile."),
-                SfxCue::CardFlip,
-            )])
+            Ok(vec![
+                GameEvent::public(
+                    format!("{name} took {card} from the discard pile."),
+                    SfxCue::CardFlip,
+                )
+                .with_animation(platform_core::SceneAnimationHint::MoveCard {
+                    from: platform_core::SceneZone::Discard,
+                    to: platform_core::SceneZone::Drawn,
+                    card_key: format!("val_{card}"),
+                    face_up: true,
+                    count: 1,
+                }),
+            ])
         }
         (TurnStage::DecideDrawnCard, SkyjoAction::SwapGrid { slot_index }) => {
             apply_swap_grid(state, slot_index, false)
@@ -808,13 +826,38 @@ fn apply_swap_grid(
     } else {
         "the deck"
     };
-    let mut events = vec![GameEvent::public(
-        format!(
-            "{name} placed {drawn} from {source} into slot #{} and discarded {replaced}.",
-            slot_index + 1
-        ),
-        SfxCue::CardSwap,
-    )];
+    let active_id = state.players[active_idx].id.clone();
+    let mut events = vec![
+        GameEvent::public(
+            format!(
+                "{name} placed {drawn} from {source} into slot #{} and discarded {replaced}.",
+                slot_index + 1
+            ),
+            SfxCue::CardSwap,
+        )
+        .with_animations(vec![
+            platform_core::SceneAnimationHint::MoveCard {
+                from: platform_core::SceneZone::Hand {
+                    player_id: active_id.clone(),
+                    slot: slot_index,
+                },
+                to: platform_core::SceneZone::Discard,
+                card_key: format!("val_{replaced}"),
+                face_up: true,
+                count: 1,
+            },
+            platform_core::SceneAnimationHint::MoveCard {
+                from: platform_core::SceneZone::Drawn,
+                to: platform_core::SceneZone::Hand {
+                    player_id: active_id,
+                    slot: slot_index,
+                },
+                card_key: format!("val_{drawn}"),
+                face_up: true,
+                count: 1,
+            },
+        ]),
+    ];
 
     if let Some(ev) = check_and_clear_column(state, active_idx, slot_index % GRID_COLS) {
         events.push(ev);
@@ -848,13 +891,33 @@ fn apply_discard_and_flip(
     state.grids[active_idx][slot_index] = GridSlot::FaceUp(revealed);
 
     let name = state.players[active_idx].name.clone();
-    let mut events = vec![GameEvent::public(
-        format!(
-            "{name} discarded {drawn} and flipped {revealed} (slot #{}).",
-            slot_index + 1
-        ),
-        SfxCue::CardFlip,
-    )];
+    let active_id = state.players[active_idx].id.clone();
+    let mut events = vec![
+        GameEvent::public(
+            format!(
+                "{name} discarded {drawn} and flipped {revealed} (slot #{}).",
+                slot_index + 1
+            ),
+            SfxCue::CardFlip,
+        )
+        .with_animations(vec![
+            platform_core::SceneAnimationHint::MoveCard {
+                from: platform_core::SceneZone::Drawn,
+                to: platform_core::SceneZone::Discard,
+                card_key: format!("val_{drawn}"),
+                face_up: true,
+                count: 1,
+            },
+            platform_core::SceneAnimationHint::FlipCard {
+                zone: platform_core::SceneZone::Hand {
+                    player_id: active_id,
+                    slot: slot_index,
+                },
+                card_key: format!("val_{revealed}"),
+                face_up: true,
+            },
+        ]),
+    ];
 
     if let Some(ev) = check_and_clear_column(state, active_idx, slot_index % GRID_COLS) {
         events.push(ev);

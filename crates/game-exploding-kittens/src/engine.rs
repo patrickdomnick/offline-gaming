@@ -850,10 +850,28 @@ fn begin_nope_window_or_resolve(
     };
 
     if awaiting.is_empty() {
-        let mut events = vec![GameEvent::public(
-            format!("{requester_name} played {label}."),
-            SfxCue::AbilityTrigger,
-        )];
+        let top_key = pending
+            .played_cards
+            .last()
+            .map(|c| c.as_key().to_owned())
+            .unwrap_or_else(|| "back".to_owned());
+        let played_count = pending.played_cards.len().min(u8::MAX as usize) as u8;
+        let mut events = vec![
+            GameEvent::public(
+                format!("{requester_name} played {label}."),
+                SfxCue::AbilityTrigger,
+            )
+            .with_animation(platform_core::SceneAnimationHint::MoveCard {
+                from: platform_core::SceneZone::Hand {
+                    player_id: pending.requester_id.clone(),
+                    slot: 0,
+                },
+                to: platform_core::SceneZone::Discard,
+                card_key: top_key,
+                face_up: true,
+                count: played_count,
+            }),
+        ];
         events.extend(resolve_pending_action(state, pending));
         return events;
     }
@@ -1219,17 +1237,32 @@ fn apply_favor_give_card(
 
     let target_name = state.players[p_idx].name.clone();
     let req_name = state.players[req_idx].name.clone();
-    Ok(vec![GameEvent::with_reveal(
-        format!("{target_name} handed a card to {req_name}."),
-        SfxCue::CardSwap,
-        single_card_reveal(
-            requester.clone(),
-            "Favor Received",
-            &format!("{target_name} gave you this card"),
-            card,
-            target_player.clone(),
-        ),
-    )])
+    Ok(vec![
+        GameEvent::with_reveal(
+            format!("{target_name} handed a card to {req_name}."),
+            SfxCue::CardSwap,
+            single_card_reveal(
+                requester.clone(),
+                "Favor Received",
+                &format!("{target_name} gave you this card"),
+                card,
+                target_player.clone(),
+            ),
+        )
+        .with_animation(platform_core::SceneAnimationHint::MoveCard {
+            from: platform_core::SceneZone::Hand {
+                player_id: target_player.clone(),
+                slot: 0,
+            },
+            to: platform_core::SceneZone::Hand {
+                player_id: requester.clone(),
+                slot: 0,
+            },
+            card_key: "back".to_owned(),
+            face_up: false,
+            count: 1,
+        }),
+    ])
 }
 
 fn apply_combo3_guess(
@@ -1312,10 +1345,19 @@ fn apply_draw_card(state: &mut EkState, p_idx: usize) -> Vec<GameEvent> {
     if card != EkCardKind::ExplodingKitten {
         state.hands[p_idx].push(card);
         state.turns_owed = state.turns_owed.saturating_sub(1);
-        let mut events = vec![GameEvent::public(
-            format!("{name} drew a card safely."),
-            SfxCue::CardDeal,
-        )];
+        let mut events = vec![
+            GameEvent::public(format!("{name} drew a card safely."), SfxCue::CardDeal)
+                .with_animation(platform_core::SceneAnimationHint::MoveCard {
+                    from: platform_core::SceneZone::Deck,
+                    to: platform_core::SceneZone::Hand {
+                        player_id: state.players[p_idx].id.clone(),
+                        slot: 0,
+                    },
+                    card_key: "back".to_owned(),
+                    face_up: false,
+                    count: 1,
+                }),
+        ];
         if state.turns_owed == 0 {
             events.extend(advance_to_next_player(state));
         }
@@ -1386,10 +1428,19 @@ fn apply_defuse_insert(
     state.bot_future_memory.clear();
 
     let name = state.players[p_idx].name.clone();
-    let mut events = vec![GameEvent::public(
-        format!("{name} secretly slid the Exploding Kitten back into the deck."),
-        SfxCue::CardSwap,
-    )];
+    let mut events = vec![
+        GameEvent::public(
+            format!("{name} secretly slid the Exploding Kitten back into the deck."),
+            SfxCue::CardSwap,
+        )
+        .with_animation(platform_core::SceneAnimationHint::MoveCard {
+            from: platform_core::SceneZone::Drawn,
+            to: platform_core::SceneZone::Deck,
+            card_key: "exploding_kitten".to_owned(),
+            face_up: false,
+            count: 1,
+        }),
+    ];
 
     state.turns_owed = state.turns_owed.saturating_sub(1);
     if state.turns_owed == 0 {

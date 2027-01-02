@@ -1205,13 +1205,25 @@ fn apply_play_card(
         (_, Some(ShapeshifterChoice::Jester)) => " as Jester".to_owned(),
         _ => String::new(),
     };
-    let mut events = vec![GameEvent::public(
-        format!(
-            "{player_name} played {}{extra}.",
-            played_card.display_name()
-        ),
-        SfxCue::CardFlip,
-    )];
+    let mut events = vec![
+        GameEvent::public(
+            format!(
+                "{player_name} played {}{extra}.",
+                played_card.display_name()
+            ),
+            SfxCue::CardFlip,
+        )
+        .with_animation(platform_core::SceneAnimationHint::MoveCard {
+            from: platform_core::SceneZone::Hand {
+                player_id: state.players[seat_idx].id.clone(),
+                slot: 0,
+            },
+            to: platform_core::SceneZone::Center,
+            card_key: played_card.card_key(),
+            face_up: true,
+            count: 1,
+        }),
+    ];
 
     let count = state.players.len();
     if state.current_trick.len() < count {
@@ -1236,6 +1248,7 @@ fn apply_play_card(
     }
 
     let summary_cards = project_trick_views(state, &state.current_trick);
+    let trick_count = summary_cards.len().min(u8::MAX as usize) as u8;
     state.last_trick_summary = Some(TrickSummary {
         trick_number: state.trick_number,
         cards: summary_cards,
@@ -1261,10 +1274,22 @@ fn apply_play_card(
             SfxCue::Explosion,
         ));
     } else {
-        events.push(GameEvent::public(
-            format!("{winner_name} won trick {}!", state.trick_number),
-            SfxCue::TrickWon,
-        ));
+        events.push(
+            GameEvent::public(
+                format!("{winner_name} won trick {}!", state.trick_number),
+                SfxCue::TrickWon,
+            )
+            .with_animation(platform_core::SceneAnimationHint::MoveCard {
+                from: platform_core::SceneZone::Center,
+                to: platform_core::SceneZone::Hand {
+                    player_id: state.players[winner_idx].id.clone(),
+                    slot: 0,
+                },
+                card_key: "back".to_owned(),
+                face_up: false,
+                count: trick_count,
+            }),
+        );
     }
 
     if cloud_triggered {

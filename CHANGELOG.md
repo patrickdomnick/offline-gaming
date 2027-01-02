@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Releases and changelog entries are automated with [Release Please](https://github.com/googleapis/release-please-action).
 
+## [0.5.0](https://github.com/patrickdomnick/offline-gaming/compare/v0.4.1...v0.5.0) (2027-01-02)
+
+
+### Features
+
+* **host-tv:** add true-to-phone 3D avatars (`avatars.rs`) matching head shape, colors, eyes, selfie photo (with JPEG/WebP decoding), hair, hats, glasses, and animated reaching hands, paired with a Catan/PlayLink-style horizontal portrait strip HUD
+* **host-tv:** add Buckshot-Roulette-inspired chiaroscuro studio lighting, hanging pendant lamp, 96-segment woven baize felt table with brass trim and dark-walnut rail/trays, orbiting turn chevrons, sliding dealer puck, high-res `256×384` procedural cards (`textures.rs`), and tighter dynamic tabletop camera framing
+* **games,host-tv:** emit `SceneAnimationHint`s across all 8 game crates (`cabo`, `uno`, `skyjo`, `flip7`, `flip7-vengeance`, `nope`, `exploding-kittens`, `wizard`) driven by live 3D card choreography (`choreography.rs`: parabolic flight arcs, crossing swaps, inspection peek/spy lifts, deal bursts, upright held cards, pulse rings, spotlight pulse, and trauma micro-shake)
+
+### Bug Fixes
+
+* **host-tv:** fix Draw Deck white slab occlusion via dedicated `DeckStackBodyMarker` underneath the face-down patterned card back
+* **host-tv:** fix tabletop layer heights so woven felt, brass collar, trays, and player cards sit cleanly above the walnut wood rail
+* **host-tv:** exclude the hanging pendant lamp from shadow casting and Solari RT BLAS to eliminate its dark oval shadow on the table
+* **host-tv:** replace non-ASCII `·` bullets in `ui.rs` with `|` to avoid missing-glyph boxes in Bevy's built-in font
+
 ## [0.4.1](https://github.com/patrickdomnick/offline-gaming/compare/v0.4.0...v0.4.1) (2027-01-02)
 
 

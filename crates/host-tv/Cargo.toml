@@ -36,6 +36,8 @@ bevy = { workspace = true, features = [
   "multi_threaded",
   "sysinfo_plugin",
   "png",
+  "jpeg",
+  "webp",
   "tonemapping_luts",
   "x11",
 ] }

@@ -850,10 +850,24 @@ fn apply_drawn_card(
                 } else {
                     state.hands[player_idx].push(card);
                     state.statuses[player_idx] = PlayerRoundStatus::Busted;
-                    events.push(GameEvent::public(
-                        format!("{name} drew a duplicate {n} and BUSTED!"),
-                        SfxCue::Bust,
-                    ));
+                    events.push(
+                        GameEvent::public(
+                            format!("{name} drew a duplicate {n} and BUSTED!"),
+                            SfxCue::Bust,
+                        )
+                        .with_animation(
+                            platform_core::SceneAnimationHint::MoveCard {
+                                from: platform_core::SceneZone::Deck,
+                                to: platform_core::SceneZone::Hand {
+                                    player_id: state.players[player_idx].id.clone(),
+                                    slot: state.hands[player_idx].len().saturating_sub(1),
+                                },
+                                card_key: card.card_key(),
+                                face_up: true,
+                                count: 1,
+                            },
+                        ),
+                    );
                     (events, None, false)
                 }
             } else {
@@ -871,20 +885,46 @@ fn apply_drawn_card(
                     ));
                     (events, None, true)
                 } else {
-                    events.push(GameEvent::public(
-                        format!("{name} flipped {n} ({distinct}/7)."),
-                        SfxCue::CardFlip,
-                    ));
+                    events.push(
+                        GameEvent::public(
+                            format!("{name} flipped {n} ({distinct}/7)."),
+                            SfxCue::CardFlip,
+                        )
+                        .with_animation(
+                            platform_core::SceneAnimationHint::MoveCard {
+                                from: platform_core::SceneZone::Deck,
+                                to: platform_core::SceneZone::Hand {
+                                    player_id: state.players[player_idx].id.clone(),
+                                    slot: state.hands[player_idx].len().saturating_sub(1),
+                                },
+                                card_key: card.card_key(),
+                                face_up: true,
+                                count: 1,
+                            },
+                        ),
+                    );
                     (events, None, false)
                 }
             }
         }
         Flip7Card::Modifier(m) => {
             state.hands[player_idx].push(card);
-            events.push(GameEvent::public(
-                format!("{name} flipped modifier {}!", m.label()),
-                SfxCue::CardFlip,
-            ));
+            events.push(
+                GameEvent::public(
+                    format!("{name} flipped modifier {}!", m.label()),
+                    SfxCue::CardFlip,
+                )
+                .with_animation(platform_core::SceneAnimationHint::MoveCard {
+                    from: platform_core::SceneZone::Deck,
+                    to: platform_core::SceneZone::Hand {
+                        player_id: state.players[player_idx].id.clone(),
+                        slot: state.hands[player_idx].len().saturating_sub(1),
+                    },
+                    card_key: card.card_key(),
+                    face_up: true,
+                    count: 1,
+                }),
+            );
             (events, None, false)
         }
         Flip7Card::Action(ActionKind::SecondChance) => {

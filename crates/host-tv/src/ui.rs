@@ -550,120 +550,117 @@ pub fn setup_tv_ui(mut commands: Commands) {
                 InGameHudRoot,
             ))
             .with_children(|hud| {
-                // Top row: Stage info (left), dynamic scene banner (center), scoreboard (right)
+                // Top area: sleek Catan/PlayLink horizontal player portrait strip + compact deck pill + dynamic banner.
                 hud.spawn((
                     Node {
                         width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Row,
-                        justify_content: JustifyContent::SpaceBetween,
-                        align_items: AlignItems::FlexStart,
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        row_gap: Val::Px(8.0),
                         ..default()
                     },
                     Pickable::IGNORE,
                 ))
-                .with_children(|top_row| {
-                    top_row
+                .with_children(|top_stack| {
+                    top_stack
                         .spawn((
                             Node {
-                                width: Val::Px(280.0),
-                                flex_direction: FlexDirection::Column,
+                                width: Val::Percent(100.0),
+                                flex_direction: FlexDirection::Row,
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                flex_wrap: FlexWrap::Wrap,
+                                column_gap: Val::Px(10.0),
                                 row_gap: Val::Px(6.0),
-                                padding: UiRect::all(Val::Px(12.0)),
-                                border: UiRect::all(Val::Px(1.5)),
-                                border_radius: BorderRadius::px(12.0, 12.0, 12.0, 12.0),
                                 ..default()
                             },
-                            BackgroundColor(PANEL_BG),
-                            BorderColor::all(CYAN_BORDER),
-                        ))
-                        .with_children(|info| {
-                            info.spawn((
-                                Text::new("DECK: -- | DISCARD: --"),
-                                TextFont::from_font_size(14.0),
-                                TextColor(TEXT_PRIMARY),
-                                HudDeckInfoText,
-                            ));
-                            info.spawn((
-                                Text::new("PHASE: --"),
-                                TextFont::from_font_size(13.0),
-                                TextColor(CYAN_BORDER),
-                                HudStageText,
-                            ));
-                        });
+                            Pickable::IGNORE,
+                            HudScoreboardContainer,
+                        ));
 
-                    // Center game-agnostic alert banner driven by TableSceneSpec::banner_text
-                    top_row
+                    // Compact horizontal deck / turn / direction pill + scene alert banner row
+                    top_stack
                         .spawn((
                             Node {
-                                padding: UiRect::axes(Val::Px(22.0), Val::Px(10.0)),
-                                border: UiRect::all(Val::Px(2.0)),
-                                border_radius: BorderRadius::px(12.0, 12.0, 12.0, 12.0),
-                                display: Display::None,
+                                flex_direction: FlexDirection::Row,
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(12.0),
                                 ..default()
                             },
-                            BackgroundColor(Color::srgba(0.18, 0.08, 0.24, 0.94)),
-                            BorderColor::all(GOLD_ACCENT),
-                            SceneBanner,
+                            Pickable::IGNORE,
                         ))
-                        .with_children(|banner| {
-                            banner.spawn((
-                                Text::new(""),
-                                TextFont::from_font_size(19.0),
-                                TextColor(GOLD_ACCENT),
-                                SceneBannerText,
-                            ));
-                        });
+                        .with_children(|pill_row| {
+                            pill_row
+                                .spawn((
+                                    Node {
+                                        flex_direction: FlexDirection::Row,
+                                        align_items: AlignItems::Center,
+                                        column_gap: Val::Px(12.0),
+                                        padding: UiRect::axes(Val::Px(14.0), Val::Px(5.0)),
+                                        border: UiRect::all(Val::Px(1.0)),
+                                        border_radius: BorderRadius::px(999.0, 999.0, 999.0, 999.0),
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgba(0.035, 0.04, 0.095, 0.78)),
+                                    BorderColor::all(Color::srgba(0.0, 0.84, 1.0, 0.45)),
+                                ))
+                                .with_children(|info| {
+                                    info.spawn((
+                                        Text::new("DECK: -- | DISCARD: --"),
+                                        TextFont::from_font_size(12.5),
+                                        TextColor(TEXT_PRIMARY),
+                                        HudDeckInfoText,
+                                    ));
+                                    info.spawn((
+                                        Text::new("PHASE: --"),
+                                        TextFont::from_font_size(12.0),
+                                        TextColor(CYAN_BORDER),
+                                        HudStageText,
+                                    ));
+                                });
 
-                    // Right live Scoreboard panel
-                    top_row
-                        .spawn((
-                            Node {
-                                width: Val::Px(290.0),
-                                flex_direction: FlexDirection::Column,
-                                row_gap: Val::Px(6.0),
-                                padding: UiRect::all(Val::Px(12.0)),
-                                border: UiRect::all(Val::Px(1.5)),
-                                border_radius: BorderRadius::px(12.0, 12.0, 12.0, 12.0),
-                                ..default()
-                            },
-                            BackgroundColor(PANEL_BG),
-                            BorderColor::all(MAGENTA_BORDER),
-                        ))
-                        .with_children(|sb| {
-                            sb.spawn((
-                                Text::new("STANDINGS"),
-                                TextFont::from_font_size(14.0),
-                                TextColor(MAGENTA_BORDER),
-                            ));
-                            sb.spawn((
-                                Node {
-                                    width: Val::Percent(100.0),
-                                    flex_direction: FlexDirection::Column,
-                                    row_gap: Val::Px(4.0),
-                                    ..default()
-                                },
-                                HudScoreboardContainer,
-                            ));
+                            pill_row
+                                .spawn((
+                                    Node {
+                                        padding: UiRect::axes(Val::Px(18.0), Val::Px(6.0)),
+                                        border: UiRect::all(Val::Px(2.0)),
+                                        border_radius: BorderRadius::px(999.0, 999.0, 999.0, 999.0),
+                                        display: Display::None,
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgba(0.18, 0.08, 0.24, 0.92)),
+                                    BorderColor::all(GOLD_ACCENT),
+                                    SceneBanner,
+                                ))
+                                .with_children(|banner| {
+                                    banner.spawn((
+                                        Text::new(""),
+                                        TextFont::from_font_size(15.5),
+                                        TextColor(GOLD_ACCENT),
+                                        SceneBannerText,
+                                    ));
+                                });
                         });
                 });
 
-                // Bottom event feed banner
+                // Centered cinematic action subtitle above footer
                 hud.spawn((
                     Node {
-                        align_self: AlignSelf::FlexStart,
-                        max_width: Val::Px(640.0),
-                        padding: UiRect::axes(Val::Px(16.0), Val::Px(9.0)),
+                        align_self: AlignSelf::Center,
+                        max_width: Val::Px(760.0),
+                        padding: UiRect::axes(Val::Px(20.0), Val::Px(8.0)),
                         border: UiRect::all(Val::Px(1.5)),
-                        border_radius: BorderRadius::px(10.0, 10.0, 10.0, 10.0),
+                        border_radius: BorderRadius::px(999.0, 999.0, 999.0, 999.0),
                         ..default()
                     },
-                    BackgroundColor(PANEL_BG),
-                    BorderColor::all(CYAN_BORDER),
+                    BackgroundColor(Color::srgba(0.03, 0.035, 0.08, 0.82)),
+                    BorderColor::all(Color::srgba(1.0, 0.82, 0.28, 0.45)),
                 ))
                 .with_children(|feed| {
                     feed.spawn((
                         Text::new("Waiting for action..."),
-                        TextFont::from_font_size(14.0),
+                        TextFont::from_font_size(14.5),
                         TextColor(TEXT_PRIMARY),
                         HudEventFeedText,
                     ));
@@ -1146,7 +1143,7 @@ pub fn sync_tv_controller_ui(
             t.0 = format!("PAD: {}  |  LAST: {}", name, last);
         } else {
             t.0 = format!(
-                "PAD READY: {}  ([A]/[START] Start · [X] Bot · [Y] Settings · [LB/RB] Game)",
+                "PAD READY: {}  ([A]/[START] Start | [X] Bot | [Y] Settings | [LB/RB] Game)",
                 name
             );
         }
@@ -1695,11 +1692,15 @@ pub fn sync_tv_lobby_extras_ui(
     }
 }
 
-/// Synchronizes the in-game HUD banner, deck/stage labels, event feed, and scoreboard.
-#[allow(clippy::type_complexity)]
+/// Synchronizes the Catan/PlayLink top player portrait strip, compact deck pill,
+/// alert banner, and cinematic bottom action subtitle.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn sync_tv_hud_ui(
     mut commands: Commands,
     tv_state: Res<LatestTvState>,
+    mut portrait_cache: Option<ResMut<crate::avatars::AvatarPortraitCache>>,
+    mut images: Option<ResMut<Assets<Image>>>,
+    bridge: Option<Res<ServerBridge>>,
     mut last_rev: Local<u64>,
     mut hud_nodes: ParamSet<(
         Query<&mut Node, With<InGameHudRoot>>,
@@ -1804,137 +1805,124 @@ pub fn sync_tv_hud_ui(
     if let Ok(sb_container) = scoreboard_q.single() {
         commands.entity(sb_container).despawn_children();
         commands.entity(sb_container).with_children(|list| {
-            if !scene.standings.is_empty() {
-                for entry in &scene.standings {
-                    let av = entry.avatar.clamped();
-                    let dot_color = Color::srgb_u8(av.rgb[0], av.rgb[1], av.rgb[2]);
-                    let seat_meta = scene.seats.iter().find(|s| s.player_id == entry.player_id);
-                    let is_active = seat_meta.is_some_and(|s| s.is_active);
-                    let row_bg = if is_active {
-                        Color::srgba(0.12, 0.24, 0.42, 0.92)
-                    } else {
-                        PANEL_BG_DARK
-                    };
-                    let badge_suffix = seat_meta
-                        .and_then(|s| s.status_badge.as_deref())
-                        .filter(|b| !b.is_empty())
-                        .or_else(|| (!entry.badge.is_empty()).then_some(entry.badge.as_str()))
-                        .map(|b| format!(" [{b}]"))
-                        .unwrap_or_default();
-                    let score_txt = seat_meta
-                        .map(|s| s.score_label.clone())
-                        .unwrap_or_else(|| format!("{} pts", entry.score));
+            for s in &scene.seats {
+                let room_player = snapshot.room.players.iter().find(|p| p.id == s.player_id);
+                let profile = room_player
+                    .map(|p| p.avatar_profile.clone())
+                    .unwrap_or_else(|| platform_core::PlayerAvatar::from_avatar_id(s.avatar));
+                let av = s.avatar.clamped();
+                let accent_color = parse_hex_color(&profile.base_color)
+                    .unwrap_or_else(|| Color::srgb_u8(av.rgb[0], av.rgb[1], av.rgb[2]));
+                let is_next = scene.next_player_id.as_ref() == Some(&s.player_id) && !s.is_active;
 
-                    list.spawn((
+                let portrait_handle = if let (Some(cache), Some(imgs)) =
+                    (portrait_cache.as_deref_mut(), images.as_deref_mut())
+                {
+                    Some(cache.get_or_build(&s.player_id, &profile, bridge.as_deref(), imgs))
+                } else {
+                    None
+                };
+
+                let badge_txt = if s.is_active {
+                    "TURN".to_owned()
+                } else if let Some(b) = s.status_badge.as_deref().filter(|b| !b.is_empty()) {
+                    b.to_owned()
+                } else if is_next {
+                    "NEXT".to_owned()
+                } else if s.is_bot {
+                    "BOT".to_owned()
+                } else {
+                    String::new()
+                };
+
+                let card_bg = if s.is_active {
+                    Color::srgba(0.11, 0.14, 0.28, 0.94)
+                } else {
+                    Color::srgba(0.035, 0.04, 0.095, 0.84)
+                };
+                let border_col = if s.is_active {
+                    GOLD_ACCENT
+                } else if s.is_highlighted {
+                    MAGENTA_BORDER
+                } else {
+                    accent_color.with_alpha(0.55)
+                };
+
+                list.spawn((
+                    Node {
+                        min_width: Val::Px(156.0),
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(8.0),
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
+                        border: UiRect::all(Val::Px(if s.is_active { 2.0 } else { 1.2 })),
+                        border_radius: BorderRadius::px(12.0, 12.0, 12.0, 12.0),
+                        ..default()
+                    },
+                    BackgroundColor(card_bg),
+                    BorderColor::all(border_col),
+                ))
+                .with_children(|card| {
+                    // Left color accent bar
+                    card.spawn((
                         Node {
-                            width: Val::Percent(100.0),
-                            flex_direction: FlexDirection::Row,
-                            justify_content: JustifyContent::SpaceBetween,
-                            align_items: AlignItems::Center,
-                            padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
-                            border_radius: BorderRadius::px(6.0, 6.0, 6.0, 6.0),
-                            border: UiRect::all(Val::Px(if is_active { 1.0 } else { 0.0 })),
+                            width: Val::Px(4.0),
+                            height: Val::Px(34.0),
+                            border_radius: BorderRadius::px(2.0, 2.0, 2.0, 2.0),
                             ..default()
                         },
-                        BackgroundColor(row_bg),
-                        BorderColor::all(if is_active { GOLD_ACCENT } else { Color::NONE }),
-                    ))
-                    .with_children(|row| {
-                        row.spawn((Node {
-                            flex_direction: FlexDirection::Row,
-                            align_items: AlignItems::Center,
-                            column_gap: Val::Px(8.0),
-                            ..default()
-                        },))
-                            .with_children(|left| {
-                                left.spawn((
-                                    Node {
-                                        width: Val::Px(10.0),
-                                        height: Val::Px(10.0),
-                                        border_radius: BorderRadius::MAX,
-                                        ..default()
-                                    },
-                                    BackgroundColor(dot_color),
-                                ));
-                                left.spawn((
-                                    Text::new(format!("{}{}", entry.name, badge_suffix)),
-                                    TextFont::from_font_size(12.5),
-                                    TextColor(if is_active { GOLD_ACCENT } else { TEXT_PRIMARY }),
-                                ));
-                            });
-                        row.spawn((
-                            Text::new(score_txt),
-                            TextFont::from_font_size(12.5),
-                            TextColor(TEXT_MUTED),
+                        BackgroundColor(accent_color),
+                    ));
+                    // Real customized avatar or uploaded selfie portrait!
+                    if let Some(img_h) = portrait_handle {
+                        card.spawn((
+                            ImageNode::new(img_h),
+                            Node {
+                                width: Val::Px(38.0),
+                                height: Val::Px(38.0),
+                                border_radius: BorderRadius::MAX,
+                                ..default()
+                            },
                         ));
-                    });
-                }
-            } else {
-                for s in &scene.seats {
-                    let av = s.avatar.clamped();
-                    let dot_color = Color::srgb_u8(av.rgb[0], av.rgb[1], av.rgb[2]);
-                    let badge_suffix = s
-                        .status_badge
-                        .as_deref()
-                        .filter(|b| !b.is_empty())
-                        .map(|b| format!(" [{b}]"))
-                        .unwrap_or_default();
-                    list.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            flex_direction: FlexDirection::Row,
-                            justify_content: JustifyContent::SpaceBetween,
-                            align_items: AlignItems::Center,
-                            padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
-                            border_radius: BorderRadius::px(6.0, 6.0, 6.0, 6.0),
-                            border: UiRect::all(Val::Px(if s.is_active { 1.0 } else { 0.0 })),
-                            ..default()
-                        },
-                        BackgroundColor(if s.is_active {
-                            Color::srgba(0.12, 0.24, 0.42, 0.92)
-                        } else {
-                            PANEL_BG_DARK
-                        }),
-                        BorderColor::all(if s.is_active {
-                            GOLD_ACCENT
-                        } else {
-                            Color::NONE
-                        }),
-                    ))
-                    .with_children(|row| {
-                        row.spawn((Node {
-                            flex_direction: FlexDirection::Row,
-                            align_items: AlignItems::Center,
-                            column_gap: Val::Px(8.0),
-                            ..default()
-                        },))
-                            .with_children(|left| {
-                                left.spawn((
-                                    Node {
-                                        width: Val::Px(10.0),
-                                        height: Val::Px(10.0),
-                                        border_radius: BorderRadius::MAX,
-                                        ..default()
-                                    },
-                                    BackgroundColor(dot_color),
-                                ));
-                                left.spawn((
-                                    Text::new(format!("{}{}", s.name, badge_suffix)),
-                                    TextFont::from_font_size(12.5),
-                                    TextColor(if s.is_active {
-                                        GOLD_ACCENT
-                                    } else {
-                                        TEXT_PRIMARY
-                                    }),
-                                ));
-                            });
-                        row.spawn((
-                            Text::new(s.score_label.clone()),
-                            TextFont::from_font_size(12.5),
-                            TextColor(TEXT_MUTED),
+                    } else {
+                        card.spawn((
+                            Node {
+                                width: Val::Px(28.0),
+                                height: Val::Px(28.0),
+                                border_radius: BorderRadius::MAX,
+                                ..default()
+                            },
+                            BackgroundColor(accent_color),
                         ));
-                    });
-                }
+                    }
+                    // Name + Score + Live Turn/Status badge
+                    card.spawn((Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(2.0),
+                        ..default()
+                    },))
+                        .with_children(|info| {
+                            info.spawn((
+                                Text::new(s.name.clone()),
+                                TextFont::from_font_size(13.0),
+                                TextColor(if s.is_active {
+                                    GOLD_ACCENT
+                                } else {
+                                    TEXT_PRIMARY
+                                }),
+                            ));
+                            let sub = if badge_txt.is_empty() {
+                                s.score_label.clone()
+                            } else {
+                                format!("{} | {}", s.score_label, badge_txt)
+                            };
+                            info.spawn((
+                                Text::new(sub),
+                                TextFont::from_font_size(11.0),
+                                TextColor(if s.is_active { CYAN_BORDER } else { TEXT_MUTED }),
+                            ));
+                        });
+                });
             }
         });
     }

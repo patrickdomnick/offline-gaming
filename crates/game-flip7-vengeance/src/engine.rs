@@ -1148,10 +1148,22 @@ fn resolve_drawn_card(
             format!("{name} drew {}!", card.label()),
             card.accent_hex(),
         );
-        events.push(GameEvent::public(
-            format!("{name} drew action {}!", card.label()),
-            SfxCue::AbilityTrigger,
-        ));
+        events.push(
+            GameEvent::public(
+                format!("{name} drew action {}!", card.label()),
+                SfxCue::AbilityTrigger,
+            )
+            .with_animation(platform_core::SceneAnimationHint::MoveCard {
+                from: platform_core::SceneZone::Deck,
+                to: platform_core::SceneZone::Hand {
+                    player_id: state.players[target_idx].id.clone(),
+                    slot: state.lines[target_idx].len(),
+                },
+                card_key: card.card_key(),
+                face_up: true,
+                count: 1,
+            }),
+        );
         let task = match card {
             VengeanceCard::JustOneMore | VengeanceCard::FlipFour => {
                 PendingTask::AssignActionTarget {
@@ -1221,10 +1233,22 @@ fn place_card_in_line(
         if !already_busted && is_dup {
             state.statuses[target_idx] = PlayerRoundStatus::Busted;
             prune_forced_draws_for(state, target_idx);
-            events.push(GameEvent::public(
-                format!("{name} matched a duplicate {} — BUSTED!", card.label()),
-                SfxCue::Bust,
-            ));
+            events.push(
+                GameEvent::public(
+                    format!("{name} matched a duplicate {} — BUSTED!", card.label()),
+                    SfxCue::Bust,
+                )
+                .with_animation(platform_core::SceneAnimationHint::MoveCard {
+                    from: platform_core::SceneZone::Deck,
+                    to: platform_core::SceneZone::Hand {
+                        player_id: state.players[target_idx].id.clone(),
+                        slot: state.lines[target_idx].len().saturating_sub(1),
+                    },
+                    card_key: card.card_key(),
+                    face_up: true,
+                    count: 1,
+                }),
+            );
             set_banner(
                 state,
                 format!("{name} BUSTED on {}!", card.label()),

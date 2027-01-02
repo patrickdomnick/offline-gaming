@@ -6,12 +6,15 @@
 //! Visual Pack theming/textures, and a game-agnostic lobby/HUD overlay with a pure-Rust QR texture.
 
 pub mod audio;
+pub mod avatars;
 pub mod bridge;
+pub mod choreography;
 pub mod gamepad;
 pub mod graphics;
 pub mod qr;
 pub mod scene;
 pub mod settings;
+pub mod textures;
 pub mod themes;
 pub mod ui;
 
@@ -217,6 +220,8 @@ pub fn run_windowed(
     app.init_resource::<gamepad::GamepadStatus>();
     app.init_resource::<StudioThemeState>();
     app.init_resource::<CardMaterialCache>();
+    app.init_resource::<avatars::AvatarPortraitCache>();
+    app.init_resource::<choreography::ChoreographyState>();
     app.insert_resource(LatestTvState::from_snapshot(initial_snapshot));
     app.insert_resource(ServerBridge::new(server));
     app.init_resource::<QrTextureCache>();
@@ -236,10 +241,22 @@ pub fn run_windowed(
             poll_server_state,
             sync_studio_theme.after(poll_server_state),
             sync_table_entities.after(poll_server_state),
+            choreography::drive_card_choreography
+                .after(poll_server_state)
+                .after(sync_table_entities),
+            choreography::animate_flying_cards.after(choreography::drive_card_choreography),
             animate_studio_entities
                 .after(sync_table_entities)
-                .after(sync_studio_theme),
-            update_studio_camera.after(sync_table_entities),
+                .after(sync_studio_theme)
+                .after(choreography::drive_card_choreography),
+            update_studio_camera
+                .after(sync_table_entities)
+                .after(choreography::drive_card_choreography),
+        ),
+    );
+    app.add_systems(
+        Update,
+        (
             sync_tv_top_bar_ui
                 .after(poll_server_state)
                 .after(sync_graphics_tier),
@@ -343,6 +360,8 @@ mod tests {
         app.init_resource::<gamepad::GamepadStatus>();
         app.init_resource::<StudioThemeState>();
         app.init_resource::<CardMaterialCache>();
+        app.init_resource::<avatars::AvatarPortraitCache>();
+        app.init_resource::<choreography::ChoreographyState>();
         app.insert_resource(LatestTvState::from_snapshot(initial_snapshot));
         app.insert_resource(ServerBridge::new(server));
         app.init_resource::<QrTextureCache>();
@@ -359,10 +378,22 @@ mod tests {
                 poll_server_state,
                 sync_studio_theme.after(poll_server_state),
                 sync_table_entities.after(poll_server_state),
+                choreography::drive_card_choreography
+                    .after(poll_server_state)
+                    .after(sync_table_entities),
+                choreography::animate_flying_cards.after(choreography::drive_card_choreography),
                 animate_studio_entities
                     .after(sync_table_entities)
-                    .after(sync_studio_theme),
-                update_studio_camera.after(sync_table_entities),
+                    .after(sync_studio_theme)
+                    .after(choreography::drive_card_choreography),
+                update_studio_camera
+                    .after(sync_table_entities)
+                    .after(choreography::drive_card_choreography),
+            ),
+        );
+        app.add_systems(
+            Update,
+            (
                 sync_tv_top_bar_ui
                     .after(poll_server_state)
                     .after(sync_graphics_tier),

@@ -789,6 +789,10 @@ fn apply_play_set(
     } else {
         SfxCue::CardFlip
     };
+    let top_key = played
+        .last()
+        .map(|c| c.card_key.clone())
+        .unwrap_or_else(|| "back".to_owned());
     let played_count = played.len();
     state.discard.extend(played);
 
@@ -800,14 +804,27 @@ fn apply_play_set(
     state.consecutive_empty_nopes = 0;
 
     let name = state.players[active_idx].name.clone();
+    let actor_id = state.players[active_idx].id.clone();
     let new_req = current_requirement(state);
-    let mut events = vec![GameEvent::public(
-        format!(
-            "{name} played {played_count} card(s) — now {}.",
-            new_req.badge_text
-        ),
-        sfx,
-    )];
+    let mut events = vec![
+        GameEvent::public(
+            format!(
+                "{name} played {played_count} card(s) — now {}.",
+                new_req.badge_text
+            ),
+            sfx,
+        )
+        .with_animation(platform_core::SceneAnimationHint::MoveCard {
+            from: platform_core::SceneZone::Hand {
+                player_id: actor_id,
+                slot: 0,
+            },
+            to: platform_core::SceneZone::Discard,
+            card_key: top_key,
+            face_up: true,
+            count: played_count.min(u8::MAX as usize) as u8,
+        }),
+    ];
 
     events.extend(finish_play_and_advance(state, active_idx, None));
     Ok(events)
@@ -977,7 +994,20 @@ fn apply_draw_card(
     } else {
         format!("{name} drew {drawn} card(s) and still can't play — say NOPE!")
     };
-    Ok(vec![GameEvent::public(msg, SfxCue::CardFlip)])
+    Ok(vec![
+        GameEvent::public(msg, SfxCue::CardFlip).with_animation(
+            platform_core::SceneAnimationHint::MoveCard {
+                from: platform_core::SceneZone::Deck,
+                to: platform_core::SceneZone::Hand {
+                    player_id: state.players[active_idx].id.clone(),
+                    slot: 0,
+                },
+                card_key: "back".to_owned(),
+                face_up: false,
+                count: drawn.min(u8::MAX as usize) as u8,
+            },
+        ),
+    ])
 }
 
 fn apply_say_nope(

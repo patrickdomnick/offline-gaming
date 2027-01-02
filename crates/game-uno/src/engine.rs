@@ -902,7 +902,7 @@ fn apply_play_card(
         )
         .with_animation(platform_core::SceneAnimationHint::MoveCard {
             from: platform_core::SceneZone::Hand {
-                player_id: actor_id,
+                player_id: actor_id.clone(),
                 slot: 0,
             },
             to: platform_core::SceneZone::Discard,
@@ -928,10 +928,25 @@ fn apply_play_card(
                     state.uno_precalled[target_idx] = false;
                     state.uno_called_badge[target_idx] = false;
                     let target_name = &state.players[target_idx].name;
-                    events.push(GameEvent::public(
-                        format!("{actor_name} swapped hands with {target_name}!"),
-                        SfxCue::CardSwap,
-                    ));
+                    let target_id = state.players[target_idx].id.clone();
+                    events.push(
+                        GameEvent::public(
+                            format!("{actor_name} swapped hands with {target_name}!"),
+                            SfxCue::CardSwap,
+                        )
+                        .with_animation(
+                            platform_core::SceneAnimationHint::SwapCards {
+                                a: platform_core::SceneZone::Hand {
+                                    player_id: actor_id.clone(),
+                                    slot: 0,
+                                },
+                                b: platform_core::SceneZone::Hand {
+                                    player_id: target_id,
+                                    slot: 0,
+                                },
+                            },
+                        ),
+                    );
                 }
             }
             UnoCardKind::Number(0) => {
@@ -1046,10 +1061,23 @@ fn apply_draw_card(
         }
         state.active_player_idx = next_idx(actor_idx, state.direction, count);
         let next_name = &state.players[state.active_player_idx].name;
-        return Ok(vec![GameEvent::public(
-            format!("{actor_name} drew {drawn} penalty card(s)! {next_name}'s turn."),
-            SfxCue::DrawPenalty,
-        )]);
+        let actor_id = state.players[actor_idx].id.clone();
+        return Ok(vec![
+            GameEvent::public(
+                format!("{actor_name} drew {drawn} penalty card(s)! {next_name}'s turn."),
+                SfxCue::DrawPenalty,
+            )
+            .with_animation(platform_core::SceneAnimationHint::MoveCard {
+                from: platform_core::SceneZone::Deck,
+                to: platform_core::SceneZone::Hand {
+                    player_id: actor_id,
+                    slot: 0,
+                },
+                card_key: "back".to_owned(),
+                face_up: false,
+                count: drawn.min(u8::MAX as usize) as u8,
+            }),
+        ]);
     }
 
     // Case 2: draw until playable house rule.
@@ -1070,10 +1098,23 @@ fn apply_draw_card(
             clear_uno_flags(state, actor_idx);
         }
         if found_playable {
-            return Ok(vec![GameEvent::public(
-                format!("{actor_name} drew {drawn_count} card(s) and found a playable card."),
-                SfxCue::CardFlip,
-            )]);
+            let actor_id = state.players[actor_idx].id.clone();
+            return Ok(vec![
+                GameEvent::public(
+                    format!("{actor_name} drew {drawn_count} card(s) and found a playable card."),
+                    SfxCue::CardFlip,
+                )
+                .with_animation(platform_core::SceneAnimationHint::MoveCard {
+                    from: platform_core::SceneZone::Deck,
+                    to: platform_core::SceneZone::Hand {
+                        player_id: actor_id,
+                        slot: 0,
+                    },
+                    card_key: "back".to_owned(),
+                    face_up: false,
+                    count: drawn_count.min(u8::MAX as usize) as u8,
+                }),
+            ]);
         }
         if drawn_count == 0 {
             return Ok(handle_empty_deck_pass(state, actor_idx));
@@ -1095,17 +1136,40 @@ fn apply_draw_card(
     let idx = state.hands[actor_idx].len() - 1;
     if is_playable_normal(state, card) {
         state.drawn_card_index = Some(idx);
-        Ok(vec![GameEvent::public(
-            format!("{actor_name} drew a card."),
-            SfxCue::CardFlip,
-        )])
+        let actor_id = state.players[actor_idx].id.clone();
+        Ok(vec![
+            GameEvent::public(format!("{actor_name} drew a card."), SfxCue::CardFlip)
+                .with_animation(platform_core::SceneAnimationHint::MoveCard {
+                    from: platform_core::SceneZone::Deck,
+                    to: platform_core::SceneZone::Hand {
+                        player_id: actor_id,
+                        slot: 0,
+                    },
+                    card_key: "back".to_owned(),
+                    face_up: false,
+                    count: 1,
+                }),
+        ])
     } else {
         state.active_player_idx = next_idx(actor_idx, state.direction, count);
         let next_name = &state.players[state.active_player_idx].name;
-        Ok(vec![GameEvent::public(
-            format!("{actor_name} drew a card. {next_name}'s turn."),
-            SfxCue::CardFlip,
-        )])
+        let actor_id = state.players[actor_idx].id.clone();
+        Ok(vec![
+            GameEvent::public(
+                format!("{actor_name} drew a card. {next_name}'s turn."),
+                SfxCue::CardFlip,
+            )
+            .with_animation(platform_core::SceneAnimationHint::MoveCard {
+                from: platform_core::SceneZone::Deck,
+                to: platform_core::SceneZone::Hand {
+                    player_id: actor_id,
+                    slot: 0,
+                },
+                card_key: "back".to_owned(),
+                face_up: false,
+                count: 1,
+            }),
+        ])
     }
 }
 

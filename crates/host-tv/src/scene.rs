@@ -4,7 +4,6 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, Image, ImageFormat, ImageSampler, ImageType};
 use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use platform_core::{
     AvatarId, PlayerId, SceneCard, SeatCardLayout, TableSceneSpec, TvSnapshot, VisualPackSummary,
 };
@@ -55,6 +54,7 @@ pub struct SeatAvatarEntity {
     pub seat_index: usize,
     pub name: String,
     pub avatar_id: AvatarId,
+    pub avatar_profile: platform_core::PlayerAvatar,
     pub is_active: bool,
     pub is_highlighted: bool,
     pub status_badge: Option<String>,
@@ -183,17 +183,19 @@ impl CardMaterialCache {
         let is_pack_texture = decoded_pack_image.is_some();
         let image = decoded_pack_image.unwrap_or_else(|| {
             if face_up {
-                build_procedural_face_image(label, sublabel, accent_hex)
+                crate::textures::build_highres_card_face_image(
+                    card_key, label, sublabel, accent_hex,
+                )
             } else {
-                build_card_back_image(accent_hex)
+                crate::textures::build_highres_card_back_image(accent_hex)
             }
         });
 
         let img_handle = images.add(image);
         let mat_handle = materials.add(StandardMaterial {
             base_color_texture: Some(img_handle.clone()),
-            perceptual_roughness: if is_pack_texture { 0.34 } else { 0.36 },
-            metallic: if face_up { 0.05 } else { 0.16 },
+            perceptual_roughness: if is_pack_texture { 0.30 } else { 0.28 },
+            metallic: if face_up { 0.06 } else { 0.14 },
             ..default()
         });
 
@@ -250,6 +252,23 @@ pub struct TableFeltMarker;
 
 #[derive(Component)]
 pub struct TurnDirectionRing;
+
+#[derive(Component)]
+pub struct TurnChevronMarker {
+    pub index: usize,
+}
+
+#[derive(Component)]
+pub struct TurnPuckMarker;
+
+#[derive(Component)]
+pub struct PendantLampMarker;
+
+#[derive(Component)]
+pub struct PendantBulbMarker;
+
+#[derive(Component)]
+pub struct DeckStackBodyMarker;
 
 #[derive(Component)]
 pub struct AvatarHaloMarker;
@@ -440,10 +459,10 @@ pub fn setup_studio_scene(
     mut images: ResMut<Assets<Image>>,
     graphics: Res<GraphicsSettings>,
 ) {
-    commands.insert_resource(ClearColor(Color::srgb(0.035, 0.032, 0.088)));
+    commands.insert_resource(ClearColor(Color::srgb(0.020, 0.020, 0.048)));
     commands.insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.55, 0.62, 0.95),
-        brightness: 210.0,
+        color: Color::srgb(0.42, 0.48, 0.72),
+        brightness: 72.0,
         affects_lightmapped_meshes: true,
     });
 
@@ -470,25 +489,44 @@ pub fn setup_studio_scene(
         metallic: 0.05,
         ..default()
     });
-    let card_back_image = images.add(build_card_back_image("#2d3561"));
+    let card_back_image = images.add(crate::textures::build_highres_card_back_image("#2d3561"));
     let card_back_mat = materials.add(StandardMaterial {
         base_color_texture: Some(card_back_image),
-        perceptual_roughness: 0.35,
-        metallic: 0.18,
+        perceptual_roughness: 0.28,
+        metallic: 0.14,
         ..default()
     });
-    let unknown_img = images.add(build_procedural_face_image("?", None, "#7884a5"));
+    let unknown_img = images.add(crate::textures::build_highres_card_face_image(
+        "unknown", "?", None, "#7884a5",
+    ));
     let card_unknown_face_mat = materials.add(StandardMaterial {
         base_color_texture: Some(unknown_img),
-        perceptual_roughness: 0.38,
-        metallic: 0.05,
+        perceptual_roughness: 0.30,
+        metallic: 0.06,
         ..default()
     });
 
+    let felt_tex = images.add(crate::textures::build_felt_table_texture());
     let table_felt_mat = materials.add(StandardMaterial {
         base_color: DEFAULT_TABLE_FELT_COLOR,
+        base_color_texture: Some(felt_tex),
+        metallic: 0.04,
+        perceptual_roughness: 0.86,
+        ..default()
+    });
+    let wood_tex = images.add(crate::textures::build_wood_rail_texture());
+    let wood_rail_mat = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(wood_tex),
         metallic: 0.12,
-        perceptual_roughness: 0.68,
+        perceptual_roughness: 0.36,
+        ..default()
+    });
+    let floor_tex = images.add(crate::textures::build_studio_floor_texture());
+    let brass_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.86, 0.68, 0.32),
+        metallic: 0.90,
+        perceptual_roughness: 0.22,
         ..default()
     });
     let dark_chrome_mat = materials.add(StandardMaterial {
@@ -567,33 +605,40 @@ pub fn setup_studio_scene(
 
     // --- Elliptical multi-tiered PlayLink studio stage (sized comfortably for 1-8 seats) ---
     let outer_floor_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.06, 0.065, 0.145),
-        metallic: 0.35,
-        perceptual_roughness: 0.46,
+        base_color: Color::WHITE,
+        base_color_texture: Some(floor_tex),
+        metallic: 0.20,
+        perceptual_roughness: 0.58,
         ..default()
     });
     let dais_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.09, 0.095, 0.22),
-        metallic: 0.55,
-        perceptual_roughness: 0.32,
+        base_color: Color::srgb(0.06, 0.065, 0.14),
+        metallic: 0.45,
+        perceptual_roughness: 0.38,
         ..default()
     });
     let pillar_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.08, 0.09, 0.19),
-        metallic: 0.72,
-        perceptual_roughness: 0.34,
+        base_color: Color::srgb(0.06, 0.065, 0.13),
+        metallic: 0.68,
+        perceptual_roughness: 0.36,
         ..default()
     });
 
-    // Outer floor disc
+    // Outer moody floor disc
     spawn_static_mesh(
         &mut commands,
-        make_mesh(&mut meshes, Cylinder::new(14.5, 0.16)),
+        make_built_mesh(
+            &mut meshes,
+            Cylinder::new(15.5, 0.16).mesh().resolution(64).build(),
+        ),
         outer_floor_mat,
         Transform::from_xyz(0.0, -0.24, 0.0),
     );
-    // Elevated elliptical studio dais + uniform glowing cyan bevel rim
-    let unit_cyl_dais = make_mesh(&mut meshes, Cylinder::new(1.0, 0.18));
+    // Elevated elliptical studio dais + sleek cyan rim
+    let unit_cyl_dais = make_built_mesh(
+        &mut meshes,
+        Cylinder::new(1.0, 0.18).mesh().resolution(96).build(),
+    );
     spawn_static_mesh(
         &mut commands,
         unit_cyl_dais.clone(),
@@ -609,25 +654,53 @@ pub fn setup_studio_scene(
     // Elliptical table pedestal base
     spawn_static_mesh(
         &mut commands,
-        make_mesh(&mut meshes, Cylinder::new(1.0, TABLE_SURFACE_Y - 0.1)),
-        dark_chrome_mat,
+        make_built_mesh(
+            &mut meshes,
+            Cylinder::new(1.0, TABLE_SURFACE_Y - 0.1)
+                .mesh()
+                .resolution(64)
+                .build(),
+        ),
+        dark_chrome_mat.clone(),
         Transform::from_xyz(0.0, (TABLE_SURFACE_Y - 0.1) * 0.5, 0.0)
             .with_scale(Vec3::new(2.35, 1.0, 1.65)),
     );
-    // Elliptical glowing magenta table rim collar + felt table top
+    // Outer warm walnut wood rail (96 smooth segments — Catan / luxury tabletop craft).
+    // Positioned below TABLE_SURFACE_Y so the recessed felt, brass trim, trays, and cards sit on top.
     spawn_static_mesh(
         &mut commands,
-        make_mesh(&mut meshes, Cylinder::new(1.0, 0.12)),
-        magenta_neon_mat.clone(),
-        Transform::from_xyz(0.0, TABLE_SURFACE_Y - 0.072, 0.0).with_scale(Vec3::new(
-            TABLE_RADIUS_X + 0.09,
+        make_built_mesh(
+            &mut meshes,
+            Cylinder::new(1.0, 0.22).mesh().resolution(96).build(),
+        ),
+        wood_rail_mat.clone(),
+        Transform::from_xyz(0.0, TABLE_SURFACE_Y - 0.12, 0.0).with_scale(Vec3::new(
+            TABLE_RADIUS_X + 0.34,
             1.0,
-            TABLE_RADIUS_Z + 0.09,
+            TABLE_RADIUS_Z + 0.34,
         )),
     );
+    // Inset brass / theme accent ring collar flush between rail and felt.
+    spawn_static_mesh(
+        &mut commands,
+        make_built_mesh(
+            &mut meshes,
+            Cylinder::new(1.0, 0.16).mesh().resolution(96).build(),
+        ),
+        brass_mat.clone(),
+        Transform::from_xyz(0.0, TABLE_SURFACE_Y - 0.084, 0.0).with_scale(Vec3::new(
+            TABLE_RADIUS_X + 0.07,
+            1.0,
+            TABLE_RADIUS_Z + 0.07,
+        )),
+    );
+    // Smooth 96-segment woven baize felt table top.
     let felt_entity = spawn_static_mesh(
         &mut commands,
-        make_mesh(&mut meshes, Cylinder::new(1.0, 0.14)),
+        make_built_mesh(
+            &mut meshes,
+            Cylinder::new(1.0, 0.14).mesh().resolution(96).build(),
+        ),
         table_felt_mat,
         Transform::from_xyz(0.0, TABLE_SURFACE_Y - 0.07, 0.0).with_scale(Vec3::new(
             TABLE_RADIUS_X,
@@ -637,32 +710,118 @@ pub fn setup_studio_scene(
     );
     commands.entity(felt_entity).insert(TableFeltMarker);
 
-    // Elliptical inner cyan center well for deck, discard, and center/trick cards
-    let unit_well = make_mesh(&mut meshes, Cylinder::new(1.0, 0.015));
+    // Elliptical recessed center well with brass lip + wood deck/discard trays.
+    let unit_well = make_built_mesh(
+        &mut meshes,
+        Cylinder::new(1.0, 0.015).mesh().resolution(64).build(),
+    );
     spawn_static_mesh(
         &mut commands,
         unit_well.clone(),
-        cyan_neon_mat,
+        brass_mat.clone(),
         Transform::from_xyz(0.0, TABLE_SURFACE_Y + 0.002, 0.0)
-            .with_scale(Vec3::new(2.05, 1.0, 1.38)),
+            .with_scale(Vec3::new(2.08, 1.0, 1.40)),
     );
     spawn_static_mesh(
         &mut commands,
         unit_well,
         center_well_mat,
         Transform::from_xyz(0.0, TABLE_SURFACE_Y + 0.005, 0.0)
-            .with_scale(Vec3::new(1.99, 1.0, 1.33)),
+            .with_scale(Vec3::new(2.01, 1.0, 1.34)),
     );
+    // Physical walnut card trays for Deck (-X) and Discard (+X).
+    let tray_mesh = make_mesh(
+        &mut meshes,
+        Cuboid::new(CARD_WIDTH + 0.16, 0.036, CARD_LENGTH + 0.16),
+    );
+    for tx in [-0.52_f32, 0.52_f32] {
+        spawn_static_mesh(
+            &mut commands,
+            tray_mesh.clone(),
+            wood_rail_mat.clone(),
+            Transform::from_xyz(tx, TABLE_SURFACE_Y + 0.012, 0.0),
+        );
+    }
 
-    // UNO-style animated directional turn ring orbiting the center deck & discard piles.
-    let turn_ring_entity = spawn_static_mesh(
+    // 6 sleek orbiting Turn Direction Chevrons gliding around the center well ellipse.
+    let chevron_mesh = make_mesh(&mut meshes, Cone::new(0.068, 0.22));
+    for i in 0..6 {
+        let entity = spawn_static_mesh(
+            &mut commands,
+            chevron_mesh.clone(),
+            cyan_neon_mat.clone(),
+            Transform::from_xyz(0.0, TABLE_SURFACE_Y + 0.034, 0.0),
+        );
+        commands
+            .entity(entity)
+            .insert(TurnChevronMarker { index: i });
+    }
+
+    // Physical sliding Dealer / Turn Puck gliding to the active seat each turn.
+    let puck_entity = spawn_static_mesh(
         &mut commands,
-        make_mesh(&mut meshes, Torus::new(1.76, 1.84)),
-        magenta_neon_mat.clone(),
-        Transform::from_xyz(0.0, TABLE_SURFACE_Y + 0.032, 0.0)
-            .with_scale(Vec3::new(1.18, 1.0, 0.80)),
+        make_built_mesh(
+            &mut meshes,
+            Cylinder::new(0.24, 0.048).mesh().resolution(32).build(),
+        ),
+        brass_mat.clone(),
+        Transform::from_xyz(0.0, TABLE_SURFACE_Y + 0.03, 0.0),
     );
-    commands.entity(turn_ring_entity).insert(TurnDirectionRing);
+    commands.entity(puck_entity).insert(TurnPuckMarker);
+    commands.entity(puck_entity).with_children(|p| {
+        spawn_child_mesh(
+            p,
+            make_mesh(&mut meshes, Torus::new(0.16, 0.22)),
+            magenta_neon_mat.clone(),
+            Transform::from_xyz(0.0, 0.028, 0.0),
+            (),
+        );
+    });
+
+    // Overhead Hanging Pendant Studio Lamp (Buckshot-Roulette atmospheric anchor).
+    // Marked NotShadowCaster (and omitted from Solari RT BLAS) so it never casts a black oval onto the felt.
+    let bulb_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.94, 0.78),
+        emissive: LinearRgba::new(4.2, 3.3, 1.8, 1.0),
+        ..default()
+    });
+    let lamp_root = commands
+        .spawn((
+            Transform::from_xyz(0.0, 6.2, 0.0),
+            Visibility::default(),
+            PendantLampMarker,
+        ))
+        .id();
+    commands.entity(lamp_root).with_children(|l| {
+        l.spawn((
+            Mesh3d(make_mesh(&mut meshes, Cylinder::new(0.03, 4.0))),
+            MeshMaterial3d(dark_chrome_mat.clone()),
+            Transform::from_xyz(0.0, 2.0, 0.0),
+            bevy::light::NotShadowCaster,
+        ));
+        l.spawn((
+            Mesh3d(make_built_mesh(
+                &mut meshes,
+                Cone::new(1.05, 0.56).mesh().resolution(32).build(),
+            )),
+            MeshMaterial3d(dark_chrome_mat.clone()),
+            Transform::from_xyz(0.0, -0.22, 0.0),
+            bevy::light::NotShadowCaster,
+        ));
+        l.spawn((
+            Mesh3d(make_mesh(&mut meshes, Torus::new(0.98, 1.06))),
+            MeshMaterial3d(brass_mat),
+            Transform::from_xyz(0.0, -0.49, 0.0),
+            bevy::light::NotShadowCaster,
+        ));
+        l.spawn((
+            Mesh3d(make_mesh(&mut meshes, Sphere::new(0.24))),
+            MeshMaterial3d(bulb_mat),
+            Transform::from_xyz(0.0, -0.42, 0.0),
+            bevy::light::NotShadowCaster,
+            PendantBulbMarker,
+        ));
+    });
 
     // Architectural studio perimeter pillars arranged around an outer ellipse.
     let pillar_mesh = make_mesh(&mut meshes, Cylinder::new(0.24, 6.4));
@@ -706,12 +865,12 @@ pub fn setup_studio_scene(
     commands.spawn((
         DirectionalLight {
             color: DEFAULT_KEY_LIGHT_COLOR,
-            illuminance: 6_800.0,
+            illuminance: 5_200.0,
             shadow_maps_enabled: shadows_on,
             contact_shadows_enabled: contact_on,
             ..default()
         },
-        Transform::from_xyz(5.0, 10.2, 5.8)
+        Transform::from_xyz(4.6, 9.6, 5.2)
             .looking_at(Vec3::new(0.0, TABLE_SURFACE_Y, 0.0), Vec3::Y),
         StudioKeyLight,
     ));
@@ -720,15 +879,15 @@ pub fn setup_studio_scene(
     commands.spawn((
         PointLight {
             color: Color::srgb(0.12, 0.88, 1.0),
-            intensity: 1_250_000.0,
-            range: 25.0,
+            intensity: 850_000.0,
+            range: 24.0,
             shadow_maps_enabled: false,
             contact_shadows_enabled: false,
             ..default()
         },
         Transform::from_xyz(-7.6, 4.4, -4.0),
         StudioRimLight {
-            base_intensity: 1_250_000.0,
+            base_intensity: 850_000.0,
         },
     ));
 
@@ -736,42 +895,42 @@ pub fn setup_studio_scene(
     commands.spawn((
         PointLight {
             color: Color::srgb(1.0, 0.25, 0.68),
-            intensity: 1_100_000.0,
-            range: 25.0,
+            intensity: 750_000.0,
+            range: 24.0,
             shadow_maps_enabled: false,
             contact_shadows_enabled: false,
             ..default()
         },
         Transform::from_xyz(7.6, 4.2, -3.6),
         StudioRimLight {
-            base_intensity: 1_100_000.0,
+            base_intensity: 750_000.0,
         },
     ));
 
-    // Dynamic overhead SpotLight tracking the active player's seat.
+    // Tight dramatic overhead pendant SpotLight tracking the active player's seat.
     commands.spawn((
         SpotLight {
             color: DEFAULT_SPOTLIGHT_COLOR,
-            intensity: 2_600_000.0,
+            intensity: 3_400_000.0,
             range: 22.0,
-            inner_angle: 0.28,
-            outer_angle: 0.60,
+            inner_angle: 0.24,
+            outer_angle: 0.56,
             shadow_maps_enabled: shadows_on,
             contact_shadows_enabled: contact_on,
             ..default()
         },
-        Transform::from_xyz(0.0, 7.2, 0.0)
+        Transform::from_xyz(0.0, 5.45, 0.0)
             .looking_at(Vec3::new(0.0, TABLE_SURFACE_Y, 0.0), Vec3::Z),
         ActiveSeatSpotlight {
             target_pos: Vec3::new(0.0, TABLE_SURFACE_Y, 0.0),
         },
     ));
 
-    // --- Broadcast TV Camera (framed to show all 8 seats around the elliptical table) ---
+    // --- Broadcast TV Camera (tighter dramatic framing) ---
     let cam = commands
         .spawn((
             Camera3d::default(),
-            Transform::from_xyz(0.0, 9.6, 11.2).looking_at(Vec3::new(0.0, 0.35, -0.25), Vec3::Y),
+            Transform::from_xyz(0.0, 6.2, 8.0).looking_at(Vec3::new(0.0, 0.65, -0.10), Vec3::Y),
             StudioCamera,
         ))
         .id();
@@ -901,6 +1060,7 @@ pub fn sync_studio_theme(
 pub struct TableCardAssets<'w> {
     pub bridge: Option<Res<'w, ServerBridge>>,
     pub studio_assets: Option<Res<'w, StudioAssets>>,
+    pub meshes: Option<ResMut<'w, Assets<Mesh>>>,
     pub materials: Option<ResMut<'w, Assets<StandardMaterial>>>,
     pub images: Option<ResMut<'w, Assets<Image>>>,
     pub card_cache: Option<ResMut<'w, CardMaterialCache>>,
@@ -972,11 +1132,33 @@ pub fn sync_table_entities(
 
         if let Some(&entity) = existing_seats.get(&desired.player_id) {
             if let Ok((_, mut seat, children)) = seats_q.get_mut(entity) {
+                let profile_changed = seat.avatar_profile != desired.avatar_profile
+                    || seat.is_bot != desired.is_bot
+                    || seat.connected != desired.connected;
                 let avatar_changed =
                     seat.avatar_id != desired.avatar_id || seat.connected != desired.connected;
                 *seat = desired.clone();
 
-                if let (Some(assets), Some(mats), Some(children)) = (
+                if profile_changed {
+                    if let (Some(assets), Some(meshes_res), Some(mats), Some(imgs)) = (
+                        assets_res.studio_assets.as_deref(),
+                        assets_res.meshes.as_deref_mut(),
+                        assets_res.materials.as_deref_mut(),
+                        assets_res.images.as_deref_mut(),
+                    ) {
+                        commands.entity(entity).despawn_children();
+                        crate::avatars::attach_custom_seat_visuals(
+                            &mut commands,
+                            entity,
+                            desired,
+                            assets,
+                            meshes_res,
+                            mats,
+                            imgs,
+                            assets_res.bridge.as_deref(),
+                        );
+                    }
+                } else if let (Some(assets), Some(mats), Some(children)) = (
                     assets_res.studio_assets.as_deref(),
                     assets_res.materials.as_deref_mut(),
                     children,
@@ -1002,11 +1184,22 @@ pub fn sync_table_entities(
                 .spawn((desired.clone(), tf, Visibility::default()))
                 .id();
 
-            if let (Some(assets), Some(mats)) = (
+            if let (Some(assets), Some(meshes_res), Some(mats), Some(imgs)) = (
                 assets_res.studio_assets.as_deref(),
+                assets_res.meshes.as_deref_mut(),
                 assets_res.materials.as_deref_mut(),
+                assets_res.images.as_deref_mut(),
             ) {
-                attach_seat_visuals(&mut commands, entity, desired, assets, mats);
+                crate::avatars::attach_custom_seat_visuals(
+                    &mut commands,
+                    entity,
+                    desired,
+                    assets,
+                    meshes_res,
+                    mats,
+                    imgs,
+                    assets_res.bridge.as_deref(),
+                );
             }
         }
     }
@@ -1073,7 +1266,12 @@ pub fn sync_table_entities(
                 }
             }
         } else {
-            let tf = Transform::from_translation(desired.target_pos)
+            let start_pos = if matches!(desired.zone, CardZone::DrawDeck | CardZone::DiscardPile) {
+                desired.target_pos
+            } else {
+                Vec3::new(-0.52, TABLE_SURFACE_Y + 0.35, 0.0)
+            };
+            let tf = Transform::from_translation(start_pos)
                 .with_rotation(desired.target_rot)
                 .with_scale(desired.target_scale);
             let entity = commands
@@ -1096,7 +1294,14 @@ pub fn sync_table_entities(
                     mats,
                     cache,
                 );
-                attach_card_visuals(&mut commands, entity, assets, face_mat, back_mat);
+                attach_card_visuals(
+                    &mut commands,
+                    entity,
+                    desired.zone,
+                    assets,
+                    face_mat,
+                    back_mat,
+                );
             }
         }
     }
@@ -1168,98 +1373,246 @@ fn resolve_card_cap_materials(
 
 type CardFilter = (
     Without<SeatAvatarEntity>,
-    Without<CardVisualSlabMarker>,
+    Without<DeckStackBodyMarker>,
     Without<ActiveSeatSpotlight>,
-    Without<TurnDirectionRing>,
+    Without<TurnChevronMarker>,
+    Without<TurnPuckMarker>,
+    Without<PendantLampMarker>,
+    Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::choreography::FlyingCardAnim>,
+    Without<crate::choreography::SlotPulseRing>,
 );
-type SlabFilter = (
-    With<CardVisualSlabMarker>,
+type DeckBodyFilter = (
+    With<DeckStackBodyMarker>,
     Without<TableCardEntity>,
     Without<SeatAvatarEntity>,
     Without<ActiveSeatSpotlight>,
-    Without<TurnDirectionRing>,
+    Without<TurnChevronMarker>,
+    Without<TurnPuckMarker>,
+    Without<PendantLampMarker>,
+    Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::choreography::FlyingCardAnim>,
+    Without<crate::choreography::SlotPulseRing>,
 );
 type SeatFilter = (
     Without<TableCardEntity>,
-    Without<CardVisualSlabMarker>,
+    Without<DeckStackBodyMarker>,
     Without<ActiveSeatSpotlight>,
-    Without<TurnDirectionRing>,
+    Without<TurnChevronMarker>,
+    Without<TurnPuckMarker>,
+    Without<PendantLampMarker>,
+    Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::choreography::FlyingCardAnim>,
+    Without<crate::choreography::SlotPulseRing>,
+);
+type HandFilter = (
+    With<crate::avatars::AvatarHandMarker>,
+    Without<SeatAvatarEntity>,
+    Without<TableCardEntity>,
+    Without<DeckStackBodyMarker>,
+    Without<ActiveSeatSpotlight>,
+    Without<TurnChevronMarker>,
+    Without<TurnPuckMarker>,
+    Without<PendantLampMarker>,
+    Without<crate::choreography::FlyingCardAnim>,
+    Without<crate::choreography::SlotPulseRing>,
 );
 type SpotlightFilter = (
     Without<SeatAvatarEntity>,
     Without<TableCardEntity>,
-    Without<CardVisualSlabMarker>,
-    Without<TurnDirectionRing>,
+    Without<DeckStackBodyMarker>,
+    Without<TurnChevronMarker>,
+    Without<TurnPuckMarker>,
+    Without<PendantLampMarker>,
+    Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::choreography::FlyingCardAnim>,
+    Without<crate::choreography::SlotPulseRing>,
 );
-type TurnRingFilter = (
-    With<TurnDirectionRing>,
+type ChevronFilter = (
+    With<TurnChevronMarker>,
     Without<SeatAvatarEntity>,
     Without<TableCardEntity>,
-    Without<CardVisualSlabMarker>,
+    Without<DeckStackBodyMarker>,
     Without<ActiveSeatSpotlight>,
+    Without<TurnPuckMarker>,
+    Without<PendantLampMarker>,
+    Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::choreography::FlyingCardAnim>,
+    Without<crate::choreography::SlotPulseRing>,
+);
+type PuckFilter = (
+    With<TurnPuckMarker>,
+    Without<SeatAvatarEntity>,
+    Without<TableCardEntity>,
+    Without<DeckStackBodyMarker>,
+    Without<ActiveSeatSpotlight>,
+    Without<TurnChevronMarker>,
+    Without<PendantLampMarker>,
+    Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::choreography::FlyingCardAnim>,
+    Without<crate::choreography::SlotPulseRing>,
+);
+type LampFilter = (
+    With<PendantLampMarker>,
+    Without<SeatAvatarEntity>,
+    Without<TableCardEntity>,
+    Without<DeckStackBodyMarker>,
+    Without<ActiveSeatSpotlight>,
+    Without<TurnChevronMarker>,
+    Without<TurnPuckMarker>,
+    Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::choreography::FlyingCardAnim>,
+    Without<crate::choreography::SlotPulseRing>,
 );
 
-/// Smoothly animates cards (slide, flip, scale), avatar idle bounce, highlight pulse, and spotlight sweep.
+/// Smoothly animates cards (slide, flip, Buckshot inspection lift), deck thickness beneath the
+/// top card back, avatar idle bounce & active hand gestures, orbiting direction chevrons,
+/// sliding dealer puck, pendant lamp sway, and spotlight sweep.
 #[allow(clippy::too_many_arguments)]
 pub fn animate_studio_entities(
     time: Res<Time>,
     theme_state: Option<Res<StudioThemeState>>,
     tv_state: Option<Res<LatestTvState>>,
-    mut cards_q: Query<(&TableCardEntity, &mut Transform, Option<&Children>), CardFilter>,
-    mut slab_q: Query<&mut Transform, SlabFilter>,
-    mut seats_q: Query<(&SeatAvatarEntity, &mut Transform), SeatFilter>,
+    choreo: Option<Res<crate::choreography::ChoreographyState>>,
+    settings: Option<Res<crate::settings::HostSettings>>,
+    mut cards_q: Query<
+        (
+            &TableCardEntity,
+            &mut Transform,
+            &mut Visibility,
+            Option<&Children>,
+        ),
+        CardFilter,
+    >,
+    mut deck_body_q: Query<&mut Transform, DeckBodyFilter>,
+    mut seats_q: Query<(&SeatAvatarEntity, &mut Transform, Option<&Children>), SeatFilter>,
+    mut hand_q: Query<(&crate::avatars::AvatarHandMarker, &mut Transform), HandFilter>,
     mut spotlight_q: Query<(&ActiveSeatSpotlight, &mut Transform, &mut SpotLight), SpotlightFilter>,
-    mut ring_q: Query<&mut Transform, TurnRingFilter>,
+    mut chevron_q: Query<(&TurnChevronMarker, &mut Transform), ChevronFilter>,
+    mut puck_q: Query<&mut Transform, PuckFilter>,
+    mut lamp_q: Query<&mut Transform, LampFilter>,
 ) {
     let dt = time.delta_secs().min(0.05);
-    let lerp_t = 1.0 - (-10.0 * dt).exp();
+    let reduced = settings.as_ref().map(|s| s.reduced_motion).unwrap_or(false);
+    let lerp_t = if reduced {
+        1.0
+    } else {
+        1.0 - (-10.0 * dt).exp()
+    };
     let elapsed = time.elapsed_secs();
 
-    for (card, mut tf, children) in &mut cards_q {
-        tf.translation = tf.translation.lerp(card.target_pos, lerp_t);
-        tf.rotation = tf.rotation.slerp(card.target_rot, lerp_t);
-        tf.scale = tf.scale.lerp(card.target_scale, lerp_t);
+    for (card, mut tf, mut vis, children) in &mut cards_q {
+        let hidden = choreo
+            .as_ref()
+            .is_some_and(|c| c.hidden_destinations.contains_key(&card.zone));
+        *vis = if hidden {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
 
+        let mut goal_pos = card.target_pos;
+        let mut goal_rot = card.target_rot;
+        let mut goal_scale = card.target_scale;
+
+        // Gentle breathing hover when a player is holding/inspecting a drawn card.
+        if !reduced
+            && matches!(card.zone, CardZone::CenterCard { .. })
+            && card.owner_id.is_some()
+            && goal_pos.y > TABLE_SURFACE_Y + 0.35
+        {
+            goal_pos.y += (elapsed * 3.0).sin() * 0.035;
+        }
+
+        // Buckshot-Roulette-style inspection lift or flip roll on targeted slots.
+        if let Some(lift) = choreo.as_ref().and_then(|c| c.slot_lifts.get(&card.zone)) {
+            let p = (lift.elapsed / lift.duration).clamp(0.0, 1.0);
+            let arc = (p * PI).sin();
+            goal_pos.y += arc * lift.peak_height;
+            if lift.flip_roll {
+                goal_rot *= Quat::from_rotation_z(arc * PI);
+            } else {
+                goal_rot = Quat::from_rotation_y(lift.towards_yaw)
+                    * Quat::from_rotation_x(-arc * lift.tilt_rad)
+                    * Quat::from_rotation_z(PI);
+            }
+            goal_scale *= 1.0 + arc * 0.10;
+        }
+
+        tf.translation = tf.translation.lerp(goal_pos, lerp_t);
+        tf.rotation = tf.rotation.slerp(goal_rot, lerp_t);
+        tf.scale = tf.scale.lerp(goal_scale, lerp_t);
+
+        // Adjust separate stack body strictly BENEATH the Draw Deck top card so the top
+        // patterned card back is NEVER covered by the slab!
         if card.zone == CardZone::DrawDeck
             && let Some(children) = children
         {
-            let stack_scale = (card.stack_count as f32 / 14.0).clamp(0.4, 3.8);
+            let desired_depth = ((card.stack_count as f32) * 0.0045).clamp(0.04, 0.24);
+            let body_scale_y = desired_depth / CARD_HEIGHT;
             for child in children.iter() {
-                if let Ok(mut slab_tf) = slab_q.get_mut(child) {
-                    slab_tf.scale.y = slab_tf.scale.y + (stack_scale - slab_tf.scale.y) * lerp_t;
+                if let Ok(mut body_tf) = deck_body_q.get_mut(child) {
+                    body_tf.scale.y = body_tf.scale.y + (body_scale_y - body_tf.scale.y) * lerp_t;
+                    body_tf.translation.y = CARD_HEIGHT * 0.5 + body_tf.scale.y * CARD_HEIGHT * 0.5;
                 }
             }
         }
     }
 
     let mut any_highlighted = false;
-    for (seat, mut tf) in &mut seats_q {
+    let mut active_puck_pos = Vec3::new(0.0, TABLE_SURFACE_Y + 0.032, 0.0);
+    for (seat, mut tf, children) in &mut seats_q {
         if seat.is_highlighted {
             any_highlighted = true;
         }
+        if seat.is_active {
+            let dir = Vec3::new(-seat.anchor_pos.x, 0.0, -seat.anchor_pos.z).normalize_or(Vec3::Z);
+            active_puck_pos = Vec3::new(
+                seat.anchor_pos.x * 0.52 + dir.x * 0.35,
+                TABLE_SURFACE_Y + 0.032,
+                seat.anchor_pos.z * 0.52 + dir.z * 0.35,
+            );
+        }
         let phase = seat.seat_index as f32 * 0.9;
-        let bob = if seat.is_active {
-            (elapsed * 4.5 + phase).sin().abs() * 0.11
+        let bob = if reduced {
+            0.0
+        } else if seat.is_active {
+            (elapsed * 4.2 + phase).sin().abs() * 0.09
         } else {
-            (elapsed * 1.6 + phase).sin() * 0.025
+            (elapsed * 1.5 + phase).sin() * 0.022
         };
         let desired_pos = seat.anchor_pos + Vec3::Y * bob;
         tf.translation = tf.translation.lerp(desired_pos, lerp_t);
         let desired_rot = Quat::from_rotation_y(seat.yaw);
         tf.rotation = tf.rotation.slerp(desired_rot, lerp_t);
+
+        if let Some(children) = children {
+            for child in children.iter() {
+                if let Ok((hand, mut h_tf)) = hand_q.get_mut(child) {
+                    let reach = if seat.is_active {
+                        Vec3::new(0.0, 0.06 + (elapsed * 3.8 + hand.side).sin() * 0.035, 0.18)
+                    } else {
+                        Vec3::ZERO
+                    };
+                    h_tf.translation = h_tf.translation.lerp(hand.base_pos + reach, lerp_t);
+                }
+            }
+        }
     }
 
     let base_spotlight = theme_state
         .as_ref()
         .map(|s| s.resolved.spotlight_tint)
         .unwrap_or(DEFAULT_SPOTLIGHT_COLOR);
+    let lamp_pulse = choreo.as_ref().map(|c| c.lamp_pulse).unwrap_or(0.0);
 
     for (spot, mut tf, mut light) in &mut spotlight_q {
-        let desired_pos = Vec3::new(spot.target_pos.x * 0.4, 7.2, spot.target_pos.z * 0.4);
+        let desired_pos = Vec3::new(spot.target_pos.x * 0.32, 5.45, spot.target_pos.z * 0.32);
         tf.translation = tf.translation.lerp(desired_pos, 1.0 - (-5.0 * dt).exp());
         let look = Transform::from_translation(tf.translation).looking_at(spot.target_pos, Vec3::Z);
         tf.rotation = tf.rotation.slerp(look.rotation, 1.0 - (-6.0 * dt).exp());
 
+        light.intensity = 3_400_000.0 * (1.0 + lamp_pulse * 0.55);
         if any_highlighted {
             let pulse = (elapsed * 6.0).sin() * 0.5 + 0.5;
             light.color = blend_colors(base_spotlight, HIGHLIGHT_PULSE_COLOR, 0.35 + pulse * 0.45);
@@ -1268,7 +1621,7 @@ pub fn animate_studio_entities(
         }
     }
 
-    let dir_pulse = match tv_state
+    let dir_sign = match tv_state
         .as_ref()
         .and_then(|s| s.table_scene())
         .map(|sc| sc.turn_direction)
@@ -1277,8 +1630,36 @@ pub fn animate_studio_entities(
         platform_core::TurnDirection::Clockwise => 1.0_f32,
         platform_core::TurnDirection::CounterClockwise => -1.0_f32,
     };
-    for mut tf in &mut ring_q {
-        tf.translation.y = TABLE_SURFACE_Y + 0.032 + (elapsed * 2.4 * dir_pulse).sin() * 0.015;
+    let orbit_speed = if reduced { 0.0 } else { 0.55 * dir_sign };
+    for (chev, mut tf) in &mut chevron_q {
+        let angle = elapsed * orbit_speed + (chev.index as f32 / 6.0) * TAU;
+        let rx = 2.18_f32;
+        let rz = 1.48_f32;
+        let pos = Vec3::new(angle.cos() * rx, TABLE_SURFACE_Y + 0.036, angle.sin() * rz);
+        let tangent = Vec3::new(
+            -angle.sin() * rx * dir_sign,
+            0.0,
+            angle.cos() * rz * dir_sign,
+        )
+        .normalize_or(Vec3::X);
+        tf.translation = pos;
+        tf.rotation =
+            Quat::from_rotation_y(tangent.x.atan2(tangent.z)) * Quat::from_rotation_x(FRAC_PI_2);
+    }
+
+    for mut tf in &mut puck_q {
+        tf.translation = tf
+            .translation
+            .lerp(active_puck_pos, 1.0 - (-6.0 * dt).exp());
+    }
+
+    let sway = if reduced {
+        0.0
+    } else {
+        (elapsed * 0.85).sin() * 0.035 + lamp_pulse * 0.04
+    };
+    for mut tf in &mut lamp_q {
+        tf.rotation = Quat::from_rotation_z(sway);
     }
 }
 
@@ -1286,16 +1667,22 @@ type CameraFilter = (
     With<StudioCamera>,
     Without<SeatAvatarEntity>,
     Without<TableCardEntity>,
-    Without<CardVisualSlabMarker>,
+    Without<DeckStackBodyMarker>,
     Without<ActiveSeatSpotlight>,
-    Without<TurnDirectionRing>,
+    Without<TurnChevronMarker>,
+    Without<TurnPuckMarker>,
+    Without<PendantLampMarker>,
+    Without<crate::avatars::AvatarHandMarker>,
+    Without<crate::choreography::FlyingCardAnim>,
+    Without<crate::choreography::SlotPulseRing>,
 );
 
-/// Scene-aware camera rig: orbits cleanly in Main Menu/Lobby, zooms tightly onto the card
-/// table during active gameplay (with optional active-player bias), and frames the podium.
+/// Dramatic Buckshot-Roulette-style camera director: intimate Lobby framing, tight card-focused
+/// active gameplay camera that leans toward the active player and action beats, plus micro-shake.
 pub fn update_studio_camera(
     time: Res<Time>,
     tv_state: Res<LatestTvState>,
+    choreo: Option<Res<crate::choreography::ChoreographyState>>,
     settings: Option<Res<crate::settings::HostSettings>>,
     mut cam_q: Query<&mut Transform, CameraFilter>,
 ) {
@@ -1309,36 +1696,52 @@ pub fn update_studio_camera(
     let lerp_t = if reduced {
         1.0
     } else {
-        1.0 - (-3.5 * dt).exp()
+        1.0 - (-3.8 * dt).exp()
     };
 
-    let (desired_pos, desired_look) = match tv_state.table_scene() {
+    let (mut desired_pos, mut desired_look) = match tv_state.table_scene() {
         None => {
             let sway = if reduced {
                 0.0
             } else {
-                (elapsed * 0.22).sin() * 1.4
+                (elapsed * 0.22).sin() * 1.1
             };
-            (Vec3::new(sway, 8.6, 10.6), Vec3::new(0.0, 0.45, -0.15))
+            (Vec3::new(sway, 6.2, 8.0), Vec3::new(0.0, 0.65, -0.10))
         }
-        Some(scene) if scene.show_podium => (Vec3::new(0.0, 4.4, 8.6), Vec3::new(0.0, 0.95, 0.0)),
+        Some(scene) if scene.show_podium => (Vec3::new(0.0, 3.1, 6.5), Vec3::new(0.0, 1.05, 0.0)),
         Some(scene) => {
-            let mut bias = Vec3::ZERO;
+            let mut bias_pos = Vec3::ZERO;
+            let mut bias_look = Vec3::ZERO;
             if follow_active && let Some(active_idx) = scene.seats.iter().position(|s| s.is_active)
             {
                 let pose = compute_seat_pose(active_idx, scene.seats.len().max(1));
-                bias = Vec3::new(
-                    pose.card_anchor_pos.x * 0.26,
+                bias_pos = Vec3::new(pose.anchor_pos.x * 0.42, -0.20, pose.anchor_pos.z * 0.24);
+                bias_look = Vec3::new(
+                    pose.card_anchor_pos.x * 0.42,
                     0.0,
-                    pose.card_anchor_pos.z * 0.16,
+                    pose.card_anchor_pos.z * 0.32,
                 );
             }
             (
-                Vec3::new(bias.x, 6.2, 6.6 + bias.z),
-                Vec3::new(bias.x * 0.35, 0.60, 0.0),
+                Vec3::new(bias_pos.x, 5.10 + bias_pos.y, 6.75 + bias_pos.z),
+                Vec3::new(bias_look.x, 0.62, bias_look.z),
             )
         }
     };
+
+    if let Some(ch) = choreo.as_ref() {
+        if let Some(beat) = ch.focus_beat {
+            let p = (beat.elapsed / beat.duration).clamp(0.0, 1.0);
+            let w = (p * PI).sin() * beat.strength;
+            desired_look = desired_look.lerp(beat.target, w);
+            desired_pos = desired_pos.lerp(beat.target + Vec3::new(0.0, 3.2, 3.2), w * 0.65);
+        }
+        if !reduced && ch.shake_trauma > 0.005 {
+            let amp = ch.shake_trauma * ch.shake_trauma * 0.28;
+            desired_pos.x += (elapsed * 47.0).sin() * amp;
+            desired_pos.y += (elapsed * 53.0).cos() * amp * 0.7;
+        }
+    }
 
     for mut tf in &mut cam_q {
         tf.translation = tf.translation.lerp(desired_pos, lerp_t);
@@ -1623,6 +2026,13 @@ fn build_desired_seats(
         .iter()
         .map(|p| (&p.id, p.connected))
         .collect();
+    let profile_map: HashMap<&PlayerId, &platform_core::PlayerAvatar> = snapshot
+        .room
+        .players
+        .iter()
+        .chain(snapshot.room.spectators.iter())
+        .map(|p| (&p.id, &p.avatar_profile))
+        .collect();
 
     if let Some(scene) = scene {
         let count = scene.seats.len().max(1);
@@ -1632,11 +2042,17 @@ fn build_desired_seats(
             .enumerate()
             .map(|(idx, s)| {
                 let pose = compute_seat_pose(idx, count);
+                let avatar_profile = profile_map
+                    .get(&s.player_id)
+                    .copied()
+                    .cloned()
+                    .unwrap_or_else(|| platform_core::PlayerAvatar::from_avatar_id(s.avatar));
                 SeatAvatarEntity {
                     player_id: s.player_id.clone(),
                     seat_index: idx,
                     name: s.name.clone(),
                     avatar_id: s.avatar,
+                    avatar_profile,
                     is_active: s.is_active,
                     is_highlighted: s.is_highlighted,
                     status_badge: s.status_badge.clone(),
@@ -1661,6 +2077,7 @@ fn build_desired_seats(
                     seat_index: idx,
                     name: p.name.clone(),
                     avatar_id: p.avatar,
+                    avatar_profile: p.avatar_profile.clone(),
                     is_active: p.is_host,
                     is_highlighted: false,
                     status_badge: p.is_host.then(|| "HOST".to_owned()),
@@ -1685,7 +2102,7 @@ fn build_desired_cards(scene: Option<&TableSceneSpec>) -> Vec<TableCardEntity> {
     let pile_z = if has_center { -0.52 } else { 0.0 };
 
     if scene.deck_count > 0 {
-        let stack_lift = (scene.deck_count as f32 * 0.0022).min(0.10);
+        let stack_lift = (scene.deck_count as f32 * 0.0045).clamp(0.04, 0.24);
         let back_key = if scene.deck_back_key.is_empty() {
             "back".to_owned()
         } else {
@@ -1699,7 +2116,7 @@ fn build_desired_cards(scene: Option<&TableSceneSpec>) -> Vec<TableCardEntity> {
             sublabel: None,
             accent_hex: "#2d3561".to_owned(),
             face_up: false,
-            target_pos: Vec3::new(-0.52, TABLE_SURFACE_Y + 0.025 + stack_lift * 0.5, pile_z),
+            target_pos: Vec3::new(-0.52, TABLE_SURFACE_Y + 0.032 + stack_lift, pile_z),
             target_rot: Quat::from_rotation_z(PI),
             target_scale: Vec3::ONE,
             stack_count: scene.deck_count,
@@ -1733,16 +2150,39 @@ fn build_desired_cards(scene: Option<&TableSceneSpec>) -> Vec<TableCardEntity> {
 
     let center_placements =
         compute_center_card_placements(&scene.center_cards, has_deck_or_discard);
+    let total_seats = scene.seats.len().max(1);
     for (index, (card, placement)) in scene.center_cards.iter().zip(center_placements).enumerate() {
-        let lift = if card.is_selected || card.is_highlighted {
-            Vec3::Y * 0.18
+        // When a player is actively holding/inspecting a drawn card (e.g. CABO / Skyjo),
+        // float it upright directly in front of their avatar hands tilted toward their face!
+        let (target_pos, target_rot, target_scale) = if card.is_selected
+            && let Some(owner) = card.owner_id.as_ref()
+            && let Some(seat_idx) = scene.seats.iter().position(|s| &s.player_id == owner)
+        {
+            let pose = compute_seat_pose(seat_idx, total_seats);
+            let pos = pose.card_anchor_pos - pose.forward * 0.36 + Vec3::Y * 0.78;
+            let flip = if card.face_up {
+                Quat::IDENTITY
+            } else {
+                Quat::from_rotation_z(PI)
+            };
+            let rot = Quat::from_rotation_y(pose.yaw) * Quat::from_rotation_x(-1.10) * flip;
+            (pos, rot, Vec3::splat(1.06))
         } else {
-            Vec3::ZERO
-        };
-        let scale_mul = if card.is_selected || card.is_highlighted {
-            1.14
-        } else {
-            1.0
+            let lift = if card.is_selected || card.is_highlighted {
+                Vec3::Y * 0.18
+            } else {
+                Vec3::ZERO
+            };
+            let scale_mul = if card.is_selected || card.is_highlighted {
+                1.14
+            } else {
+                1.0
+            };
+            (
+                placement.position + lift,
+                placement.rotation,
+                placement.scale * scale_mul,
+            )
         };
         cards.push(TableCardEntity {
             zone: CardZone::CenterCard { index },
@@ -1752,14 +2192,13 @@ fn build_desired_cards(scene: Option<&TableSceneSpec>) -> Vec<TableCardEntity> {
             sublabel: card.sublabel.clone(),
             accent_hex: card.accent_hex.clone(),
             face_up: card.face_up,
-            target_pos: placement.position + lift,
-            target_rot: placement.rotation,
-            target_scale: placement.scale * scale_mul,
+            target_pos,
+            target_rot,
+            target_scale,
             stack_count: 1,
         });
     }
 
-    let total_seats = scene.seats.len().max(1);
     for (seat_index, seat) in scene.seats.iter().enumerate() {
         let pose = compute_seat_pose(seat_index, total_seats);
         let placements = compute_seat_card_placements(&pose, seat.layout, &seat.cards, total_seats);
@@ -1842,93 +2281,6 @@ fn avatar_emissive(avatar: AvatarId, active: bool, connected: bool) -> LinearRgb
     )
 }
 
-fn attach_seat_visuals(
-    commands: &mut Commands,
-    parent: Entity,
-    seat: &SeatAvatarEntity,
-    assets: &StudioAssets,
-    materials: &mut Assets<StandardMaterial>,
-) {
-    let base_col = avatar_color(seat.avatar_id, seat.connected);
-    let body_mat = materials.add(StandardMaterial {
-        base_color: base_col,
-        metallic: 0.22,
-        perceptual_roughness: 0.28,
-        ..default()
-    });
-    let ring_mat = materials.add(StandardMaterial {
-        base_color: base_col,
-        emissive: avatar_emissive(seat.avatar_id, seat.is_active, seat.connected),
-        perceptual_roughness: 0.2,
-        ..default()
-    });
-
-    let halo_vis = if seat.is_active {
-        Visibility::Visible
-    } else {
-        Visibility::Hidden
-    };
-    let beacon_vis = if seat.is_highlighted {
-        Visibility::Visible
-    } else {
-        Visibility::Hidden
-    };
-
-    commands.entity(parent).with_children(|p| {
-        spawn_child_mesh(
-            p,
-            assets.pedestal_mesh.clone(),
-            assets.dark_chrome_mat.clone(),
-            Transform::from_xyz(0.0, 0.18, 0.0),
-            (),
-        );
-        spawn_child_mesh(
-            p,
-            assets.pedestal_ring_mesh.clone(),
-            ring_mat,
-            Transform::from_xyz(0.0, 0.36, 0.0),
-            AvatarPedestalRingMarker,
-        );
-        spawn_child_mesh(
-            p,
-            assets.body_mesh.clone(),
-            body_mat.clone(),
-            Transform::from_xyz(0.0, 0.84, 0.0),
-            AvatarBodyMarker,
-        );
-        spawn_child_mesh(
-            p,
-            assets.head_mesh.clone(),
-            body_mat,
-            Transform::from_xyz(0.0, 1.44, 0.0),
-            AvatarBodyMarker,
-        );
-        if seat.is_bot {
-            spawn_child_mesh(
-                p,
-                assets.bot_visor_mesh.clone(),
-                assets.bot_visor_mat.clone(),
-                Transform::from_xyz(0.0, 1.45, 0.16),
-                (),
-            );
-        }
-        p.spawn((
-            Mesh3d(assets.halo_mesh.clone()),
-            MeshMaterial3d(assets.halo_active_mat.clone()),
-            Transform::from_xyz(0.0, 1.78, 0.0),
-            halo_vis,
-            AvatarHaloMarker,
-        ));
-        p.spawn((
-            Mesh3d(assets.beacon_mesh.clone()),
-            MeshMaterial3d(assets.beacon_mat.clone()),
-            Transform::from_xyz(0.0, 2.02, 0.0),
-            beacon_vis,
-            AvatarBeaconMarker,
-        ));
-    });
-}
-
 #[allow(clippy::too_many_arguments)]
 fn update_seat_visuals(
     commands: &mut Commands,
@@ -1985,11 +2337,13 @@ fn update_seat_visuals(
 fn attach_card_visuals(
     commands: &mut Commands,
     parent: Entity,
+    zone: CardZone,
     assets: &StudioAssets,
     face_mat: Handle<StandardMaterial>,
     back_mat: Handle<StandardMaterial>,
 ) {
     commands.entity(parent).with_children(|p| {
+        // Top card slab always stays normal CARD_HEIGHT so its printed face/back caps NEVER get occluded!
         spawn_child_mesh(
             p,
             assets.card_slab_mesh.clone(),
@@ -2005,7 +2359,7 @@ fn attach_card_visuals(
             Transform::from_xyz(0.0, CARD_HEIGHT * 0.5 + 0.002, 0.0),
             CardFaceCapMarker,
         );
-        // Patterned card back on -Y
+        // Patterned card back on -Y (visible when card is rotated Z=PI face-down)
         spawn_child_mesh(
             p,
             assets.card_cap_mesh.clone(),
@@ -2014,11 +2368,31 @@ fn attach_card_visuals(
                 .with_rotation(Quat::from_rotation_z(PI)),
             CardBackCapMarker,
         );
+
+        // Separate stack thickness strictly on the bottom (+Y in face-down local frame = toward table!)
+        if zone == CardZone::DrawDeck {
+            spawn_child_mesh(
+                p,
+                assets.card_slab_mesh.clone(),
+                assets.card_edge_mat.clone(),
+                Transform::from_xyz(0.0, CARD_HEIGHT * 1.5, 0.0),
+                DeckStackBodyMarker,
+            );
+        } else if zone == CardZone::DiscardPile {
+            for (dy, yaw) in [(-0.022, 0.14), (-0.042, -0.18)] {
+                spawn_child_mesh(
+                    p,
+                    assets.card_slab_mesh.clone(),
+                    assets.card_edge_mat.clone(),
+                    Transform::from_xyz(0.0, dy, 0.0).with_rotation(Quat::from_rotation_y(yaw)),
+                    (),
+                );
+            }
+        }
     });
 }
 
-fn make_mesh(meshes: &mut Assets<Mesh>, shape: impl Meshable) -> Handle<Mesh> {
-    let mesh = shape.mesh().build();
+pub(crate) fn make_built_mesh(meshes: &mut Assets<Mesh>, mesh: Mesh) -> Handle<Mesh> {
     #[cfg(feature = "solari")]
     let mesh = {
         let mut m = mesh;
@@ -2027,6 +2401,10 @@ fn make_mesh(meshes: &mut Assets<Mesh>, shape: impl Meshable) -> Handle<Mesh> {
         m
     };
     meshes.add(mesh)
+}
+
+pub(crate) fn make_mesh(meshes: &mut Assets<Mesh>, shape: impl Meshable) -> Handle<Mesh> {
+    make_built_mesh(meshes, shape.mesh().build())
 }
 
 fn spawn_static_mesh(
@@ -2045,7 +2423,7 @@ fn spawn_static_mesh(
     entity
 }
 
-fn spawn_child_mesh(
+pub(crate) fn spawn_child_mesh(
     parent: &mut ChildSpawnerCommands,
     mesh: Handle<Mesh>,
     material: Handle<StandardMaterial>,
@@ -2062,238 +2440,6 @@ fn spawn_child_mesh(
     ));
     #[cfg(not(feature = "solari"))]
     parent.spawn((Mesh3d(mesh), MeshMaterial3d(material), transform, marker));
-}
-
-/// Generates a vibrant diamond-grid card back texture for face-down cards.
-fn build_card_back_image(accent_hex: &str) -> Image {
-    let w = 64u32;
-    let h = 96u32;
-    let mut pixels = vec![0u8; (w * h * 4) as usize];
-    let base_rgb = parse_hex_color(accent_hex)
-        .map(|c| {
-            let s = c.to_srgba();
-            [
-                (s.red * 255.0) as u8,
-                (s.green * 255.0) as u8,
-                (s.blue * 255.0) as u8,
-                255,
-            ]
-        })
-        .unwrap_or([38, 28, 92, 255]);
-
-    for y in 0..h {
-        for x in 0..w {
-            let border = x < 5 || x >= w - 5 || y < 5 || y >= h - 5;
-            let inner_border = x == 7 || x == w - 8 || y == 7 || y == h - 8;
-            let cx = (x as i32 - (w as i32 / 2)).abs();
-            let cy = (y as i32 - (h as i32 / 2)).abs();
-            let diamond =
-                ((x as i32 + y as i32) % 12 == 0) || ((x as i32 - y as i32).rem_euclid(12) == 0);
-            let emblem = cx * 3 + cy * 2 < 36 && cx * 3 + cy * 2 > 22;
-
-            let col: [u8; 4] = if border {
-                [240, 245, 255, 255]
-            } else if inner_border || emblem {
-                [0, 212, 255, 255]
-            } else if diamond {
-                [155, 72, 235, 255]
-            } else {
-                base_rgb
-            };
-
-            let idx = ((y * w + x) as usize) * 4;
-            pixels[idx..idx + 4].copy_from_slice(&col);
-        }
-    }
-
-    let mut img = Image::new(
-        Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        pixels,
-        TextureFormat::Rgba8UnormSrgb,
-        default(),
-    );
-    img.sampler = ImageSampler::linear();
-    img
-}
-
-/// Generates a high-contrast color-coded card face texture using `accent_hex` and centered bitmap text.
-fn build_procedural_face_image(label: &str, sublabel: Option<&str>, accent_hex: &str) -> Image {
-    let w = 64u32;
-    let h = 96u32;
-    let mut pixels = vec![0u8; (w * h * 4) as usize];
-
-    let accent = parse_hex_color(accent_hex)
-        .map(|c| {
-            let s = c.to_srgba();
-            [
-                (s.red * 255.0) as u8,
-                (s.green * 255.0) as u8,
-                (s.blue * 255.0) as u8,
-            ]
-        })
-        .unwrap_or([120, 132, 165]);
-
-    for y in 0..h {
-        for x in 0..w {
-            let outer = x < 4 || x >= w - 4 || y < 4 || y >= h - 4;
-            let stripe = (10..16).contains(&y) && (10..w - 10).contains(&x)
-                || (h - 16..h - 10).contains(&y) && (10..w - 10).contains(&x);
-            let col: [u8; 4] = if outer || stripe {
-                [accent[0], accent[1], accent[2], 255]
-            } else {
-                [248, 249, 255, 255]
-            };
-            let idx = ((y * w + x) as usize) * 4;
-            pixels[idx..idx + 4].copy_from_slice(&col);
-        }
-    }
-
-    let trimmed = label.trim();
-    let display = if trimmed.is_empty() { "?" } else { trimmed };
-    let short_label: String = display.chars().take(4).collect();
-    let scale = match short_label.len() {
-        1..=2 => 4,
-        3 => 3,
-        _ => 2,
-    };
-    let main_y_offset = if sublabel.is_some_and(|s| !s.trim().is_empty()) {
-        -8
-    } else {
-        0
-    };
-    draw_centered_bitmap_text(
-        &mut pixels,
-        w,
-        h,
-        &short_label,
-        scale,
-        main_y_offset,
-        [18, 20, 42, 255],
-    );
-    if let Some(sub) = sublabel.map(str::trim).filter(|s| !s.is_empty()) {
-        let short_sub: String = sub.chars().take(5).collect();
-        draw_centered_bitmap_text(
-            &mut pixels,
-            w,
-            h,
-            &short_sub,
-            2,
-            16,
-            [accent[0], accent[1], accent[2], 255],
-        );
-    }
-
-    let mut img = Image::new(
-        Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        pixels,
-        TextureFormat::Rgba8UnormSrgb,
-        default(),
-    );
-    img.sampler = ImageSampler::nearest();
-    img
-}
-
-fn draw_centered_bitmap_text(
-    pixels: &mut [u8],
-    img_w: u32,
-    img_h: u32,
-    text: &str,
-    scale: u32,
-    y_offset: i32,
-    color: [u8; 4],
-) {
-    let char_w = 3u32;
-    let char_h = 5u32;
-    let spacing = 1u32;
-    let chars: Vec<char> = text.chars().collect();
-    if chars.is_empty() {
-        return;
-    }
-    let total_w = (chars.len() as u32 * char_w + (chars.len() as u32 - 1) * spacing) * scale;
-    let total_h = char_h * scale;
-    let start_x = img_w.saturating_sub(total_w) / 2;
-    let start_y = ((img_h.saturating_sub(total_h) / 2) as i32 + y_offset).max(0) as u32;
-
-    for (ci, ch) in chars.iter().enumerate() {
-        let glyph = bitmap_glyph_3x5(ch.to_ascii_uppercase());
-        let ox = start_x + (ci as u32) * (char_w + spacing) * scale;
-        for (row_i, row_bits) in glyph.iter().enumerate() {
-            for col_i in 0..3u32 {
-                if (row_bits >> (2 - col_i)) & 1 == 0 {
-                    continue;
-                }
-                for dy in 0..scale {
-                    for dx in 0..scale {
-                        let px = ox + col_i * scale + dx;
-                        let py = start_y + row_i as u32 * scale + dy;
-                        if px < img_w && py < img_h {
-                            let idx = ((py * img_w + px) as usize) * 4;
-                            pixels[idx..idx + 4].copy_from_slice(&color);
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn bitmap_glyph_3x5(ch: char) -> [u8; 5] {
-    match ch {
-        '0' => [0b111, 0b101, 0b101, 0b101, 0b111],
-        '1' => [0b010, 0b110, 0b010, 0b010, 0b111],
-        '2' => [0b111, 0b001, 0b111, 0b100, 0b111],
-        '3' => [0b111, 0b001, 0b111, 0b001, 0b111],
-        '4' => [0b101, 0b101, 0b111, 0b001, 0b001],
-        '5' => [0b111, 0b100, 0b111, 0b001, 0b111],
-        '6' => [0b111, 0b100, 0b111, 0b101, 0b111],
-        '7' => [0b111, 0b001, 0b010, 0b010, 0b010],
-        '8' => [0b111, 0b101, 0b111, 0b101, 0b111],
-        '9' => [0b111, 0b101, 0b111, 0b001, 0b111],
-        'A' => [0b010, 0b101, 0b111, 0b101, 0b101],
-        'B' => [0b110, 0b101, 0b110, 0b101, 0b110],
-        'C' => [0b111, 0b100, 0b100, 0b100, 0b111],
-        'D' => [0b110, 0b101, 0b101, 0b101, 0b110],
-        'E' => [0b111, 0b100, 0b110, 0b100, 0b111],
-        'F' => [0b111, 0b100, 0b110, 0b100, 0b100],
-        'G' => [0b111, 0b100, 0b101, 0b101, 0b111],
-        'H' => [0b101, 0b101, 0b111, 0b101, 0b101],
-        'I' => [0b111, 0b010, 0b010, 0b010, 0b111],
-        'J' => [0b001, 0b001, 0b001, 0b101, 0b111],
-        'K' => [0b101, 0b101, 0b110, 0b101, 0b101],
-        'L' => [0b100, 0b100, 0b100, 0b100, 0b111],
-        'M' => [0b101, 0b111, 0b111, 0b101, 0b101],
-        'N' => [0b111, 0b101, 0b101, 0b101, 0b101],
-        'O' => [0b111, 0b101, 0b101, 0b101, 0b111],
-        'P' => [0b111, 0b101, 0b111, 0b100, 0b100],
-        'Q' => [0b111, 0b101, 0b101, 0b111, 0b001],
-        'R' => [0b110, 0b101, 0b110, 0b101, 0b101],
-        'S' => [0b111, 0b100, 0b111, 0b001, 0b111],
-        'T' => [0b111, 0b010, 0b010, 0b010, 0b010],
-        'U' => [0b101, 0b101, 0b101, 0b101, 0b111],
-        'V' => [0b101, 0b101, 0b101, 0b101, 0b010],
-        'W' => [0b101, 0b101, 0b111, 0b111, 0b101],
-        'X' => [0b101, 0b101, 0b010, 0b101, 0b101],
-        'Y' => [0b101, 0b101, 0b010, 0b010, 0b010],
-        'Z' => [0b111, 0b001, 0b010, 0b100, 0b111],
-        '+' => [0b000, 0b010, 0b111, 0b010, 0b000],
-        '-' => [0b000, 0b000, 0b111, 0b000, 0b000],
-        '!' => [0b010, 0b010, 0b010, 0b000, 0b010],
-        '*' => [0b101, 0b010, 0b111, 0b010, 0b101],
-        '/' => [0b001, 0b001, 0b010, 0b100, 0b100],
-        '=' => [0b000, 0b111, 0b000, 0b111, 0b000],
-        ' ' => [0b000, 0b000, 0b000, 0b000, 0b000],
-        _ => [0b111, 0b001, 0b010, 0b000, 0b010],
-    }
 }
 
 #[cfg(test)]
